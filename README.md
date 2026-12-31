@@ -80,3 +80,9 @@ Apple Silicon, and macOS Intel.
 Download the executable for your platform from
 [GitHub Releases](https://github.com/utsei/core/releases). On Linux and macOS,
 mark it executable with `chmod +x <downloaded-filename>` before running it.
+
+Releases use semantic version tags such as `v1.0.0`. Before merging to
+`main`, bump the version in `VERSION` for a new release. Use the patch
+number for fixes, the minor number for compatible features, and the major
+number for breaking changes. The release workflow skips versions that are
+already tagged.
