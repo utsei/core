@@ -1,0 +1,14 @@
+# Binaries
+bin/
+relay
+*.exe
+
+# Environment
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
