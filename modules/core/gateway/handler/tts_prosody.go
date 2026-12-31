@@ -14,6 +14,7 @@ type ttsRequest struct {
 	Speed     *float64 `json:"speed,omitempty"`
 	Pitch     *float64 `json:"pitch,omitempty"`
 	Volume    *float64 `json:"volume,omitempty"`
+	Segmented bool     `json:"segmented,omitempty"`
 }
 
 type ttsParams struct {
@@ -33,11 +34,11 @@ type emotionProsody struct {
 }
 
 var emotionProsodyPresets = map[string]emotionProsody{
-	"happy":     {speedMult: 1.08, pitchSemitones: 0.9, volumeDB: 0.5},
-	"sad":       {speedMult: 0.86, pitchSemitones: -1.1, volumeDB: -2.5},
-	"angry":     {speedMult: 1.08, pitchSemitones: -0.6, volumeDB: 2.0},
-	"relaxed":   {speedMult: 0.92, pitchSemitones: -0.4, volumeDB: -1.0},
-	"surprised": {speedMult: 1.14, pitchSemitones: 1.4, volumeDB: 1.0},
+	"happy":     {speedMult: 1.06, pitchSemitones: 0.50, volumeDB: 0.5},
+	"sad":       {speedMult: 0.88, pitchSemitones: -0.60, volumeDB: -2.0},
+	"angry":     {speedMult: 1.06, pitchSemitones: -0.35, volumeDB: 1.5},
+	"relaxed":   {speedMult: 0.92, pitchSemitones: -0.25, volumeDB: -0.8},
+	"surprised": {speedMult: 1.10, pitchSemitones: 0.65, volumeDB: 0.8},
 }
 
 var emotionKeywords = map[string][]string{
@@ -122,7 +123,7 @@ func resolveTTSParamsWithOptions(req ttsRequest, baseVoice, baseLang string, bas
 	}
 
 	return ttsParams{
-		Text:           strings.TrimSpace(req.Text),
+		Text:           normalizeTTSText(req.Text),
 		Emotion:        emotion,
 		Voice:          voice,
 		Lang:           lang,
@@ -130,6 +131,94 @@ func resolveTTSParamsWithOptions(req ttsRequest, baseVoice, baseLang string, bas
 		PitchSemitones: clampFloat(pitch, -4.0, 4.0),
 		VolumeDB:       clampFloat(volume, -12.0, 6.0),
 	}
+}
+
+func normalizeTTSText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// Strip lightweight markdown markers so espeak-ng never reads symbols aloud.
+	replacer := strings.NewReplacer(
+		"**", "",
+		"__", "",
+		"`", "",
+		" — ", ", ",
+		"—", ", ",
+		" – ", ", ",
+		"–", ", ",
+		" - ", ", ",
+		"…", "...",
+		"\r\n", "\n",
+		"\r", "\n",
+	)
+	s = replacer.Replace(s)
+	s = strings.ReplaceAll(s, "*", "")
+
+	// Collapse excessive repeated punctuation while preserving natural pauses.
+	for strings.Contains(s, "....") {
+		s = strings.ReplaceAll(s, "....", "...")
+	}
+	for strings.Contains(s, "!!") {
+		s = strings.ReplaceAll(s, "!!", "!")
+	}
+	for strings.Contains(s, "??") {
+		s = strings.ReplaceAll(s, "??", "?")
+	}
+
+	// Normalize runs of whitespace and line breaks into crisp spacing.
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.TrimSpace(s)
+}
+
+func splitTTSSegments(text string, maxSegments int) []string {
+	var segments []string
+	start := 0
+	limit := -1
+	if maxSegments > 1 {
+		limit = maxSegments - 1
+	}
+	for _, boundary := range sentenceBoundary.FindAllStringIndex(text, limit) {
+		if part := strings.TrimSpace(text[start:boundary[1]]); part != "" {
+			segments = append(segments, part)
+		}
+		start = boundary[1]
+	}
+	if tail := strings.TrimSpace(text[start:]); tail != "" {
+		segments = append(segments, tail)
+	}
+	if len(segments) == 0 {
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			return []string{trimmed}
+		}
+	}
+	return segments
+}
+
+// buildSegmentRequests splits a reply into per-sentence requests so each sentence
+// can carry its own inferred emotion/prosody instead of forcing one mood across the whole reply.
+func buildSegmentRequests(req ttsRequest, maxSegments int) []ttsRequest {
+	sentences := splitTTSSegments(req.Text, maxSegments)
+	explicit := strings.ToLower(strings.TrimSpace(req.Emotion))
+	requests := make([]ttsRequest, 0, len(sentences))
+	for _, sentence := range sentences {
+		segReq := req
+		segReq.Text = sentence
+		segReq.Segmented = false
+		if explicit == "neutral" {
+			segReq.Emotion = "neutral"
+		} else if detected, detectedIntensity := inferEmotionFromText(sentence); detected != "" {
+			segReq.Emotion = detected
+			intensity := detectedIntensity
+			segReq.Intensity = &intensity
+		} else if len(sentences) > 1 {
+			// Let neutral sentences breathe as neutral in multi-sentence replies.
+			segReq.Emotion = "neutral"
+			segReq.Intensity = nil
+		}
+		requests = append(requests, segReq)
+	}
+	return requests
 }
 
 func inferEmotionFromText(text string) (string, float64) {

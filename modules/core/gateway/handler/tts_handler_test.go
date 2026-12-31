@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"math"
 	"net"
 	"net/http"
@@ -231,12 +232,12 @@ func TestResolveTTSParams(t *testing.T) {
 	customVolume := -4.0
 
 	sad := resolveTTSParams(ttsRequest{Text: "Sorry", Emotion: "sad"}, "bf_emma", "en-gb", 1.0)
-	if math.Abs(sad.Speed-0.86) > 1e-6 || math.Abs(sad.PitchSemitones-(-1.1)) > 1e-6 || math.Abs(sad.VolumeDB-(-2.5)) > 1e-6 {
+	if math.Abs(sad.Speed-0.88) > 1e-6 || math.Abs(sad.PitchSemitones-(-0.6)) > 1e-6 || math.Abs(sad.VolumeDB-(-2.0)) > 1e-6 {
 		t.Fatalf("unexpected sad preset: %+v", sad)
 	}
 
 	sadHalf := resolveTTSParams(ttsRequest{Text: "Sorry", Emotion: "sad", Intensity: &half}, "bf_emma", "en-gb", 1.0)
-	if math.Abs(sadHalf.Speed-0.93) > 1e-6 || math.Abs(sadHalf.PitchSemitones-(-0.55)) > 1e-6 || math.Abs(sadHalf.VolumeDB-(-1.25)) > 1e-6 {
+	if math.Abs(sadHalf.Speed-0.94) > 1e-6 || math.Abs(sadHalf.PitchSemitones-(-0.3)) > 1e-6 || math.Abs(sadHalf.VolumeDB-(-1.0)) > 1e-6 {
 		t.Fatalf("unexpected half-intensity sad preset: %+v", sadHalf)
 	}
 
@@ -273,7 +274,7 @@ func TestBuildEdgeTTSArgs(t *testing.T) {
 	}
 
 	sad := buildEdgeTTSArgs(resolveTTSParams(ttsRequest{Text: "Oh no", Emotion: "sad"}, "en-GB-SoniaNeural", "", 1.0))
-	want := "--no-progress --voice en-GB-SoniaNeural --rate=-14% --pitch=-8Hz --volume=-25%"
+	want := "--no-progress --voice en-GB-SoniaNeural --rate=-12% --pitch=-4Hz --volume=-21%"
 	if strings.Join(sad, " ") != want {
 		t.Fatalf("got %q, want %q", strings.Join(sad, " "), want)
 	}
@@ -325,17 +326,17 @@ func TestKokoroEmotionAndOverrides(t *testing.T) {
 	if gotReq.VoiceName != "af_heart" || gotReq.LangCode != "en-us" {
 		t.Fatalf("expected overridden voice/lang, got %+v", gotReq)
 	}
-	if math.Abs(float64(gotReq.Speed)-0.86) > 1e-5 {
-		t.Fatalf("speed = %v, want 0.86", gotReq.Speed)
+	if math.Abs(float64(gotReq.Speed)-0.88) > 1e-5 {
+		t.Fatalf("speed = %v, want 0.88", gotReq.Speed)
 	}
 	if rec.Header().Get("X-Utsei-TTS-Provider") != "kokoro" {
 		t.Fatalf("provider header = %q, want kokoro", rec.Header().Get("X-Utsei-TTS-Provider"))
 	}
-	if rec.Header().Get("X-Utsei-TTS-Pitch-Semitones") != "-1.10" {
-		t.Fatalf("pitch header = %q, want -1.10", rec.Header().Get("X-Utsei-TTS-Pitch-Semitones"))
+	if rec.Header().Get("X-Utsei-TTS-Pitch-Semitones") != "-0.60" {
+		t.Fatalf("pitch header = %q, want -0.60", rec.Header().Get("X-Utsei-TTS-Pitch-Semitones"))
 	}
-	if rec.Header().Get("X-Utsei-TTS-Volume-DB") != "-2.50" {
-		t.Fatalf("volume header = %q, want -2.50", rec.Header().Get("X-Utsei-TTS-Volume-DB"))
+	if rec.Header().Get("X-Utsei-TTS-Volume-DB") != "-2.00" {
+		t.Fatalf("volume header = %q, want -2.00", rec.Header().Get("X-Utsei-TTS-Volume-DB"))
 	}
 	if rec.Header().Get("X-Utsei-TTS-Emotion") != "sad" {
 		t.Fatalf("emotion header = %q, want sad", rec.Header().Get("X-Utsei-TTS-Emotion"))
@@ -386,7 +387,94 @@ func TestAutoProsodyDisabledAndStrength(t *testing.T) {
 
 	// Strength scales prosody amplitude proportionally.
 	half := resolveTTSParamsWithOptions(ttsRequest{Text: "Sorry", Emotion: "sad"}, "bf_emma", "en-gb", 1.0, true, 0.5)
-	if math.Abs(half.PitchSemitones-(-0.55)) > 1e-6 || math.Abs(half.VolumeDB-(-1.25)) > 1e-6 {
+	if math.Abs(half.PitchSemitones-(-0.3)) > 1e-6 || math.Abs(half.VolumeDB-(-1.0)) > 1e-6 {
 		t.Fatalf("expected half-strength sad prosody, got %+v", half)
+	}
+}
+
+func TestNormalizeTTSText(t *testing.T) {
+	got := normalizeTTSText("  **Hello** — how are you????   `fine`...  ")
+	want := "Hello, how are you? fine..."
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestFloat32PCMToWAVSmoothing(t *testing.T) {
+	const numSamples = 2400 // 100ms at 24kHz
+	pcm := make([]byte, numSamples*4)
+	for i := 0; i < numSamples; i++ {
+		binary.LittleEndian.PutUint32(pcm[i*4:i*4+4], math.Float32bits(0.5))
+	}
+	wav := float32PCMToWAV(pcm, 24000)
+	first := int16(binary.LittleEndian.Uint16(wav[44:46]))
+	last := int16(binary.LittleEndian.Uint16(wav[len(wav)-2:]))
+	mid := int16(binary.LittleEndian.Uint16(wav[44+(numSamples/2)*2 : 44+(numSamples/2)*2+2]))
+	if first != 0 || last != 0 {
+		t.Fatalf("expected faded edges (0), got first=%d last=%d", first, last)
+	}
+	if mid < 25000 {
+		t.Fatalf("expected peak-leveled mid sample, got %d", mid)
+	}
+}
+
+func TestBuildSegmentRequests(t *testing.T) {
+	reqs := buildSegmentRequests(ttsRequest{
+		Text: "The build finished cleanly. I am really sorry about the delay... Yay, we are live!",
+	}, maxTTSSegments)
+	if len(reqs) != 3 {
+		t.Fatalf("got %d segments, want 3: %+v", len(reqs), reqs)
+	}
+	if reqs[0].Emotion != "neutral" {
+		t.Fatalf("segment 0 emotion = %q, want neutral", reqs[0].Emotion)
+	}
+	if reqs[1].Emotion != "sad" {
+		t.Fatalf("segment 1 emotion = %q, want sad", reqs[1].Emotion)
+	}
+	if reqs[2].Emotion != "happy" {
+		t.Fatalf("segment 2 emotion = %q, want happy", reqs[2].Emotion)
+	}
+}
+
+func TestTTSSegmentedHandler(t *testing.T) {
+	handler := ttsHandler(func(_ context.Context, req ttsRequest) (speechAudio, error) {
+		params := resolveTTSParamsWithOptions(req, "bf_emma", "en-gb", 1.0, true, 1.0)
+		return speechAudio{
+			Data:           []byte("audio:" + params.Text),
+			ContentType:    "audio/wav",
+			Provider:       "kokoro",
+			Emotion:        params.Emotion,
+			PitchSemitones: params.PitchSemitones,
+			VolumeDB:       params.VolumeDB,
+		}, nil
+	})
+
+	body := `{"text":"Okay, done. I am sorry about that...","segmented":true}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/tts", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("content-type = %q, want application/json", rec.Header().Get("Content-Type"))
+	}
+
+	var resp ttsSegmentedResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode json: %v", err)
+	}
+	if resp.Provider != "kokoro" || len(resp.Segments) != 2 {
+		t.Fatalf("unexpected segmented response: %+v", resp)
+	}
+	if resp.Segments[0].Emotion != "" || resp.Segments[0].PitchSemitones != 0 {
+		t.Fatalf("expected neutral first segment, got %+v", resp.Segments[0])
+	}
+	if resp.Segments[1].Emotion != "sad" || resp.Segments[1].PitchSemitones >= 0 {
+		t.Fatalf("expected sad second segment, got %+v", resp.Segments[1])
+	}
+	if resp.Segments[0].AudioBase64 == "" || resp.Segments[1].AudioBase64 == "" {
+		t.Fatalf("expected base64 audio in all segments: %+v", resp)
 	}
 }

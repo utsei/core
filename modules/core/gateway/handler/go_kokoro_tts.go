@@ -319,12 +319,44 @@ func float32PCMToWAV(pcm []byte, sampleRate int) []byte {
 	copy(wav[36:40], "data")
 	binary.LittleEndian.PutUint32(wav[40:44], uint32(dataSize))
 
+	samples := make([]float64, numSamples)
+	var peak float64
 	for i := 0; i < numSamples; i++ {
 		bits := binary.LittleEndian.Uint32(pcm[i*4 : i*4+4])
 		sample := float64(math.Float32frombits(bits))
-		if math.IsNaN(sample) {
+		if math.IsNaN(sample) || math.IsInf(sample, 0) {
 			sample = 0
-		} else if sample > 1.0 {
+		}
+		samples[i] = sample
+		if abs := math.Abs(sample); abs > peak {
+			peak = abs
+		}
+	}
+
+	if numSamples >= sampleRate/100 && sampleRate > 0 {
+		// Prevent harsh clipping and level overly quiet utterances slightly without boosting silence.
+		const targetPeak = 0.92
+		if peak > targetPeak || (peak > 0.08 && peak < 0.65) {
+			gain := targetPeak / peak
+			if gain > 1.8 {
+				gain = 1.8
+			}
+			for i := range samples {
+				samples[i] *= gain
+			}
+		}
+		fadeLen := (sampleRate * 8) / 1000
+		if fadeLen > 0 && numSamples >= fadeLen*2 {
+			for i := 0; i < fadeLen; i++ {
+				fade := float64(i) / float64(fadeLen)
+				samples[i] *= fade
+				samples[numSamples-1-i] *= fade
+			}
+		}
+	}
+
+	for i, sample := range samples {
+		if sample > 1.0 {
 			sample = 1.0
 		} else if sample < -1.0 {
 			sample = -1.0

@@ -121,11 +121,19 @@ func (s *ttsServer) Synthesize(_ context.Context, req *tts.SynthesizeRequest) (*
 	}
 
 	chunks := s.chunker.Chunk(input)
+	pauseSamples := (kokoroSampleRate * 180) / 1000
 	var allSamples []float32
-	for _, chunk := range chunks {
+	for i, chunk := range chunks {
 		samples, err := s.pipeline.Synthesize(chunk, lang, profile, speed)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "synthesize: %v", err)
+		}
+		if len(samples) == 0 {
+			continue
+		}
+		applyChunkFade(samples, (kokoroSampleRate*10)/1000)
+		if i > 0 && len(allSamples) > 0 {
+			allSamples = append(allSamples, make([]float32, pauseSamples)...)
 		}
 		allSamples = append(allSamples, samples...)
 	}
@@ -141,6 +149,17 @@ func (s *ttsServer) Synthesize(_ context.Context, req *tts.SynthesizeRequest) (*
 		AudioPcm:   pcm,
 		SampleRate: kokoroSampleRate,
 	}, nil
+}
+
+func applyChunkFade(samples []float32, fadeLen int) {
+	if fadeLen <= 0 || len(samples) < fadeLen*2 {
+		return
+	}
+	for i := 0; i < fadeLen; i++ {
+		gain := float32(i) / float32(fadeLen)
+		samples[i] *= gain
+		samples[len(samples)-1-i] *= gain
+	}
 }
 
 func main() {

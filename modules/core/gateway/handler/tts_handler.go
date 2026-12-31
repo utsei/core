@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ const (
 	fullAttemptTimeout = 25 * time.Second
 	sentenceTimeout    = 20 * time.Second
 	maxTTSAudioBytes   = 20 << 20
+	maxTTSSegments     = 12
 )
 
 var (
@@ -292,6 +294,13 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 
 		ctx, cancel := context.WithTimeout(r.Context(), ttsRequestTimeout)
 		defer cancel()
+
+		wantsSegments := payload.Segmented || strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json")
+		if wantsSegments {
+			serveSegmentedTTS(ctx, w, payload, synthesize)
+			return
+		}
+
 		audio, err := synthesize(ctx, payload)
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
@@ -336,4 +345,97 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 		w.Header().Set("Content-Type", contentType)
 		_, _ = w.Write(audio.Data)
 	})
+}
+
+type ttsSegmentResponse struct {
+	Text           string  `json:"text"`
+	Emotion        string  `json:"emotion,omitempty"`
+	ContentType    string  `json:"content_type"`
+	PitchSemitones float64 `json:"pitch_semitones,omitempty"`
+	VolumeDB       float64 `json:"volume_db,omitempty"`
+	AudioBase64    string  `json:"audio_base64"`
+}
+
+type ttsSegmentedResponse struct {
+	Provider string               `json:"provider,omitempty"`
+	Segments []ttsSegmentResponse `json:"segments"`
+	Partial  bool                 `json:"partial,omitempty"`
+}
+
+func serveSegmentedTTS(ctx context.Context, w http.ResponseWriter, payload ttsRequest, synthesize providerSynthesizer) {
+	segReqs := buildSegmentRequests(payload, maxTTSSegments)
+	resp := ttsSegmentedResponse{
+		Segments: make([]ttsSegmentResponse, 0, len(segReqs)),
+	}
+	var lastErr error
+	totalBytes := 0
+	for _, segReq := range segReqs {
+		if ctx.Err() != nil {
+			if len(resp.Segments) == 0 {
+				return
+			}
+			resp.Partial = true
+			break
+		}
+		segCtx, cancel := context.WithTimeout(ctx, sentenceTimeout)
+		audio, err := synthesize(segCtx, segReq)
+		cancel()
+		if err != nil && !errors.Is(err, errPartialSpeech) {
+			lastErr = err
+			resp.Partial = true
+			log.Printf("utsei/core: TTS segment failed (%q): %v", segReq.Text, err)
+			continue
+		}
+		if len(audio.Data) == 0 {
+			resp.Partial = true
+			continue
+		}
+		if totalBytes+len(audio.Data) > maxTTSAudioBytes {
+			resp.Partial = true
+			break
+		}
+		totalBytes += len(audio.Data)
+		if resp.Provider == "" && audio.Provider != "" {
+			resp.Provider = audio.Provider
+		}
+		contentType := audio.ContentType
+		if contentType == "" {
+			contentType = "audio/mpeg"
+		}
+		if errors.Is(err, errPartialSpeech) {
+			resp.Partial = true
+		}
+		resp.Segments = append(resp.Segments, ttsSegmentResponse{
+			Text:           segReq.Text,
+			Emotion:        audio.Emotion,
+			ContentType:    contentType,
+			PitchSemitones: audio.PitchSemitones,
+			VolumeDB:       audio.VolumeDB,
+			AudioBase64:    base64.StdEncoding.EncodeToString(audio.Data),
+		})
+	}
+	if len(resp.Segments) == 0 {
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled):
+			return
+		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(lastErr, context.DeadlineExceeded):
+			writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "speech synthesis timed out"})
+		case errors.Is(lastErr, errKokoroConfig):
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errKokoroConfig.Error()})
+		case errors.Is(lastErr, errKokoroUnavailable):
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Kokoro TTS server is unreachable"})
+		case errors.Is(lastErr, exec.ErrNotFound):
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "edge-tts is not installed on Core"})
+		default:
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "speech synthesis failed"})
+		}
+		return
+	}
+	if resp.Provider != "" {
+		w.Header().Set("X-Utsei-TTS-Provider", resp.Provider)
+	}
+	if resp.Partial {
+		w.Header().Set("X-Utsei-TTS-Partial", "true")
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
