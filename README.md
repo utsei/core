@@ -28,6 +28,7 @@ Two APIs:
 REST Control API (/api/v1)
   GET  /healthz                   Health check
   GET  /api/v1/status             Active WebSocket clients and last event
+  POST /api/v1/tts                Synthesize dialogue as MP3 with Edge TTS
   POST /api/v1/commands           Broadcast expression, motion, pose, animation, look_at, or speak
 
 WebSocket Realtime API
@@ -86,3 +87,23 @@ Releases use semantic version tags such as `v1.0.0`. Before merging to
 number for fixes, the minor number for compatible features, and the major
 number for breaking changes. The release workflow skips versions that are
 already tagged.
+
+
+## Speech audio
+
+Core uses Edge TTS with `en-GB-SoniaNeural` by default. For a local
+build or downloaded Core binary, install
+[edge-tts](https://github.com/rany2/edge-tts) on the machine running Core:
+
+```sh
+uv tool install edge-tts==7.4.3
+make run
+```
+
+Keep `edge-tts` on Core's PATH, or set `EDGE_TTS_BIN` to its executable path.
+Set `EDGE_TTS_VOICE` to override the voice (for example
+`en-US-EmmaMultilingualNeural`, `id-ID-GadisNeural`, or `en-IE-EmilyNeural`).
+The Docker image includes the CLI. Speech text is sent to Edge's online
+service, so Core needs internet access. If Edge fails on a full reply, Core
+tries individual sentences with the same voice. Body plays recovered audio
+and falls back to silent lip-sync when Edge returns no audio.

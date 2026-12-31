@@ -12,6 +12,7 @@ import (
 type Module struct {
 	rest *handler.RESTHandler
 	ws   *handler.WSHandler
+	tts  http.Handler
 }
 
 func NewModule() *Module {
@@ -26,10 +27,12 @@ func (m *Module) Initialize(cfg config.Config, eventHub *hub.Hub) error {
 	svc := service.NewGatewayService(eventHub)
 	m.rest = handler.NewRESTHandler(svc)
 	m.ws = handler.NewWSHandler(eventHub, svc, cfg.AllowedOrigins)
+	m.tts = handler.NewTTSHandler(cfg.EdgeTTSBinary, cfg.EdgeTTSVoice)
 	return nil
 }
 
 func (m *Module) RegisterRoutes(mux *http.ServeMux, apiPrefix string) {
 	m.rest.RegisterRoutes(mux, apiPrefix)
 	m.ws.RegisterRoutes(mux)
+	mux.Handle("POST "+apiPrefix+"/tts", m.tts)
 }
