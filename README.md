@@ -28,7 +28,7 @@ Two APIs:
 REST Control API (/api/v1)
   GET  /healthz                   Health check
   GET  /api/v1/status             Active WebSocket clients and last event
-  POST /api/v1/commands           Broadcast expression, motion, look_at, or speak
+  POST /api/v1/commands           Broadcast expression, motion, pose, animation, look_at, or speak
 
 WebSocket Realtime API
   GET  /ws                        Bidirectional JSON event stream for utsei/body
@@ -38,6 +38,8 @@ Events:
 ```json
 { "type": "expression", "payload": { "name": "happy", "intensity": 0.8 } }
 { "type": "motion",     "payload": { "name": "wave",  "duration": 2.0 } }
+{ "type": "pose",      "payload": { "bones": { "Neck": [5, 0, 10] }, "duration": 2 } }
+{ "type": "animation", "payload": { "keyframes": [{ "time": 0 }, { "time": 1, "rotation": [0, 360, 0] }] } }
 { "type": "look_at",    "payload": { "x": 0.0, "y": 1.6, "z": 1.0 } }
 { "type": "speak",      "payload": { "text": "Hello!", "emotion": "happy" } }
 ```

@@ -10,6 +10,8 @@ type EventType string
 const (
 	EventExpression EventType = "expression"
 	EventMotion     EventType = "motion"
+	EventPose       EventType = "pose"
+	EventAnimation  EventType = "animation"
 	EventLookAt     EventType = "look_at"
 	EventSpeak      EventType = "speak"
 	EventState      EventType = "state"
@@ -23,7 +25,7 @@ type Event struct {
 
 func (e EventType) IsValid() bool {
 	switch e {
-	case EventExpression, EventMotion, EventLookAt, EventSpeak, EventState:
+	case EventExpression, EventMotion, EventPose, EventAnimation, EventLookAt, EventSpeak, EventState:
 		return true
 	default:
 		return false
