@@ -91,8 +91,137 @@ already tagged.
 
 ## Speech audio
 
-Core uses Edge TTS with `en-GB-SoniaNeural` by default. For a local
-build or downloaded Core binary, install
+Core keeps its standalone `CGO_ENABLED=0` binaries on Windows, macOS, and
+Linux and integrates with
+[chasedputnam/go-kokoro-tts](https://github.com/chasedputnam/go-kokoro-tts)
+via its **gRPC `tts-server` sidecar** (recommended — model stays loaded in
+memory) or its **`kokoro` CLI** (supports voice blending), with **Edge TTS**
+as fallback.
+
+### Prerequisites (for local go-kokoro-tts)
+
+1. **`espeak-ng`** on `PATH`
+   - Linux (Debian/Ubuntu): `sudo apt-get install espeak-ng`
+   - Arch Linux: `sudo pacman -S espeak-ng`
+   - macOS: `brew install espeak-ng`
+   - Windows: install `espeak-ng` and add it to `PATH`
+2. **ONNX Runtime** shared library (`.so`, `.dylib`, or `.dll`) from
+   [microsoft/onnxruntime releases](https://github.com/microsoft/onnxruntime/releases)
+   (or `brew install onnxruntime` on macOS).
+3. **Model & voices** from
+   [kokoro-tts releases](https://github.com/nazdridoy/kokoro-tts/releases/tag/v1.0.0):
+   `kokoro-v0_19.onnx` and `voices/voices-v1.0.bin` (note: `go-kokoro-tts`
+   requires Go 1.26.2+ to build).
+
+### Option 1: Docker Compose (recommended — works on Linux, macOS, Windows)
+
+Core and Kokoro have separate Compose files so you can run either one
+independently or both together. `docker-compose.kokoro.yml` builds the
+`tts-server` gRPC sidecar ([`docker/kokoro/main.go`](docker/kokoro/main.go)) on
+top of `chasedputnam/go-kokoro-tts` (upstream only ships `cmd/kokoro`; our
+wrapper exposes `proto/tts.TTSService` with voice blending and sentence
+chunking), bundles `espeak-ng`, ONNX Runtime `1.25.1`, `kokoro-v0_19.onnx`, and
+extracted `voices/*.bin` profiles, and exposes gRPC on `127.0.0.1:50051`.
+
+Run **only Kokoro** in Docker (and run Core locally):
+
+```sh
+make kokoro-up
+# or: docker compose -f docker-compose.kokoro.yml up --build -d
+make kokoro-logs
+
+# In another terminal, run Core locally:
+KOKORO_GRPC_ADDR=127.0.0.1:50051 make run
+```
+
+Run **only Core** in Docker:
+
+```sh
+make docker-up
+# or: docker compose up --build -d
+```
+
+Run **both Core and Kokoro** in Docker:
+
+```sh
+KOKORO_GRPC_ADDR=kokoro:50051 docker compose -f docker-compose.yml -f docker-compose.kokoro.yml up --build -d
+docker compose -f docker-compose.yml -f docker-compose.kokoro.yml logs -f kokoro core
+```
+
+Test it once `kokoro` logs `listening on :50051`:
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/api/v1/tts \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Hello from local Kokoro TTS."}' \
+  -o /tmp/test.wav
+file /tmp/test.wav
+```
+
+### Option 2: Native gRPC sidecar (`tts-server`, no Docker)
+
+Requires Go 1.26.2+, `espeak-ng`, ONNX Runtime `1.25.x`, `kokoro-v0_19.onnx`,
+and extracted voice `.bin` files from `voices-v1.0.bin`. Because upstream
+`chasedputnam/go-kokoro-tts` currently only ships `cmd/kokoro`, copy
+[`docker/kokoro/main.go`](docker/kokoro/main.go) into
+`go-kokoro-tts/cmd/tts-server/main.go` and build:
+
+```sh
+git clone https://github.com/chasedputnam/go-kokoro-tts.git
+cp docker/kokoro/main.go go-kokoro-tts/cmd/tts-server/main.go
+cd go-kokoro-tts
+go build -o tts-server ./cmd/tts-server
+
+./tts-server \
+  --addr :50051 \
+  --lib /path/to/libonnxruntime.so \
+  --model /path/to/kokoro-v0_19.onnx \
+  --voice-dir /path/to/voices
+  # optional: --cuda (NVIDIA GPU)
+```
+
+Then run Core pointed at the sidecar:
+
+```sh
+KOKORO_GRPC_ADDR=127.0.0.1:50051 make run
+```
+
+Core receives raw 24 kHz mono float32 PCM from `/tts.TTSService/Synthesize`,
+converts it to 16-bit PCM WAV (`audio/wav`), and streams it to Body.
+
+### Option 3: CLI binary (`kokoro`, supports voice blending)
+
+```sh
+KOKORO_BIN=/path/to/kokoro \
+KOKORO_MODEL=/path/to/kokoro-v0_19.onnx \
+KOKORO_LIB=/path/to/libonnxruntime.so \
+KOKORO_VOICE_DIR=/path/to/voices \
+KOKORO_VOICE="af_sarah:60,am_adam:40" \
+make run
+```
+
+### TTS Environment Variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `TTS_PROVIDER` | `auto` | `auto` uses `go-kokoro-tts` when `KOKORO_GRPC_ADDR` or `KOKORO_BIN` is set (falling back to Edge if unreachable), `kokoro` requires it, `edge` forces Edge |
+| `KOKORO_GRPC_ADDR` | `""` | Address of `tts-server` (e.g. `127.0.0.1:50051`, or `kokoro:50051` in Compose) |
+| `KOKORO_BIN` | `""` | Path to `kokoro` CLI binary (used if `KOKORO_GRPC_ADDR` is empty) |
+| `KOKORO_VOICE` | `bf_emma` | Voice profile or blend string (e.g. `af_sarah:60,am_adam:40`) |
+| `KOKORO_LANG` | `""` | Auto-inferred from voice (`b*` -> `en-gb`, else `en-us`) |
+| `KOKORO_SPEED` | `1.0` | Clamped to `0.5`–`2.0` |
+| `KOKORO_MODEL` | `""` | CLI mode: path to `.onnx` model |
+| `KOKORO_LIB` | `""` | CLI mode: path to ONNX Runtime shared lib |
+| `KOKORO_VOICE_DIR` | `""` | CLI mode: path to voices directory |
+| `KOKORO_VOCAB` | `""` | CLI mode: optional path to `vocab.json` |
+| `EDGE_TTS_BIN` | `edge-tts` | Path to `edge-tts` executable |
+| `EDGE_TTS_VOICE` | `en-GB-SoniaNeural` | Edge voice override (e.g. `en-US-EmmaMultilingualNeural`, `id-ID-GadisNeural`) |
+
+### Fallback: Edge TTS
+
+When neither `KOKORO_GRPC_ADDR` nor `KOKORO_BIN` is set (or unreachable in
+`auto` mode), Core uses Edge TTS with `en-GB-SoniaNeural` by default. For a
+local build or downloaded Core binary, install
 [edge-tts](https://github.com/rany2/edge-tts) on the machine running Core:
 
 ```sh
@@ -100,10 +229,7 @@ uv tool install edge-tts==7.4.3
 make run
 ```
 
-Keep `edge-tts` on Core's PATH, or set `EDGE_TTS_BIN` to its executable path.
-Set `EDGE_TTS_VOICE` to override the voice (for example
-`en-US-EmmaMultilingualNeural`, `id-ID-GadisNeural`, or `en-IE-EmilyNeural`).
 The Docker image includes the CLI. Speech text is sent to Edge's online
 service, so Core needs internet access. If Edge fails on a full reply, Core
 tries individual sentences with the same voice. Body plays recovered audio
-and falls back to silent lip-sync when Edge returns no audio.
+and falls back to silent lip-sync when no audio is returned.

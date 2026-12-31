@@ -1,0 +1,7 @@
+services:
+  kokoro:
+    build:
+      context: ./docker/kokoro
+    ports:
+      - "127.0.0.1:50051:50051"
+    restart: unless-stopped

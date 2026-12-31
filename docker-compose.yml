@@ -5,4 +5,7 @@ services:
       - "${PORT:-8080}:8080"
     env_file:
       - .env
+    environment:
+      TTS_PROVIDER: ${TTS_PROVIDER:-auto}
+      KOKORO_GRPC_ADDR: ${KOKORO_GRPC_ADDR:-}
     restart: unless-stopped

@@ -1,13 +1,26 @@
 package config
 
-import "os"
+import (
+	"os"
+	"strconv"
+)
 
 type Config struct {
 	Port           string
 	APIVersion     string
 	AllowedOrigins string
+	TTSProvider    string
 	EdgeTTSBinary  string
 	EdgeTTSVoice   string
+	KokoroGRPCAddr string
+	KokoroBin      string
+	KokoroVoice    string
+	KokoroLang     string
+	KokoroSpeed    float64
+	KokoroModel    string
+	KokoroLib      string
+	KokoroVoiceDir string
+	KokoroVocab    string
 }
 
 func Load() Config {
@@ -15,8 +28,18 @@ func Load() Config {
 		Port:           getenv("PORT", getenv("RELAY_ADDR", "8080")),
 		APIVersion:     getenv("API_VERSION", "v1"),
 		AllowedOrigins: getenv("ALLOWED_ORIGINS", "*"),
+		TTSProvider:    getenv("TTS_PROVIDER", "auto"),
 		EdgeTTSBinary:  getenv("EDGE_TTS_BIN", "edge-tts"),
 		EdgeTTSVoice:   getenv("EDGE_TTS_VOICE", "en-GB-SoniaNeural"),
+		KokoroGRPCAddr: getenv("KOKORO_GRPC_ADDR", ""),
+		KokoroBin:      getenv("KOKORO_BIN", ""),
+		KokoroVoice:    getenv("KOKORO_VOICE", "bf_emma"),
+		KokoroLang:     getenv("KOKORO_LANG", ""),
+		KokoroSpeed:    getenvFloat("KOKORO_SPEED", 1.0),
+		KokoroModel:    getenv("KOKORO_MODEL", ""),
+		KokoroLib:      getenv("KOKORO_LIB", ""),
+		KokoroVoiceDir: getenv("KOKORO_VOICE_DIR", ""),
+		KokoroVocab:    getenv("KOKORO_VOCAB", ""),
 	}
 }
 
@@ -32,4 +55,16 @@ func getenv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func getenvFloat(key string, fallback float64) float64 {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }

@@ -4,8 +4,9 @@ GO ?= go
 AIR ?= air
 BUILD_PATH ?= bin/core
 DOCKER_COMPOSE := docker compose
+KOKORO_COMPOSE := docker compose -f docker-compose.kokoro.yml
 
-.PHONY: help build run dev test docker-up docker-down docker-logs
+.PHONY: help build run dev test docker-up docker-down docker-logs kokoro-up kokoro-down kokoro-logs
 
 help: ## Show available make commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -30,3 +31,12 @@ docker-down: ## Stop Docker Compose stack
 
 docker-logs: ## Follow container logs
 	$(DOCKER_COMPOSE) logs -f
+
+kokoro-up: ## Build and run Kokoro TTS sidecar with Docker Compose
+	$(KOKORO_COMPOSE) up --build -d
+
+kokoro-down: ## Stop Kokoro TTS Docker Compose service
+	$(KOKORO_COMPOSE) down
+
+kokoro-logs: ## Follow Kokoro TTS container logs
+	$(KOKORO_COMPOSE) logs -f
