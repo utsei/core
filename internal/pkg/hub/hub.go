@@ -7,22 +7,27 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+type client struct {
+	conn    *websocket.Conn
+	writeMu sync.Mutex
+}
+
 type Hub struct {
 	mu      sync.RWMutex
-	clients map[*websocket.Conn]struct{}
+	clients map[*websocket.Conn]*client
 	lastRaw json.RawMessage
 }
 
 func New() *Hub {
 	return &Hub{
-		clients: make(map[*websocket.Conn]struct{}),
+		clients: make(map[*websocket.Conn]*client),
 	}
 }
 
 func (h *Hub) Register(conn *websocket.Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.clients[conn] = struct{}{}
+	h.clients[conn] = &client{conn: conn}
 }
 
 func (h *Hub) Unregister(conn *websocket.Conn) {
@@ -57,16 +62,19 @@ func (h *Hub) Broadcast(payload any) (int, error) {
 
 	h.mu.Lock()
 	h.lastRaw = append(json.RawMessage(nil), data...)
-	conns := make([]*websocket.Conn, 0, len(h.clients))
-	for conn := range h.clients {
-		conns = append(conns, conn)
+	targets := make([]*client, 0, len(h.clients))
+	for _, c := range h.clients {
+		targets = append(targets, c)
 	}
 	h.mu.Unlock()
 
 	delivered := 0
-	for _, conn := range conns {
-		if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
-			h.Unregister(conn)
+	for _, c := range targets {
+		c.writeMu.Lock()
+		err := c.conn.WriteMessage(websocket.TextMessage, data)
+		c.writeMu.Unlock()
+		if err != nil {
+			h.Unregister(c.conn)
 			continue
 		}
 		delivered++
