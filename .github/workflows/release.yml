@@ -1,0 +1,99 @@
+name: Core release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/checks.yml
+
+  build:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            executable: utsei-core
+            goos: linux
+            goarch: amd64
+          - target: windows-x86_64
+            executable: utsei-core.exe
+            goos: windows
+            goarch: amd64
+          - target: macos-arm64
+            executable: utsei-core
+            goos: darwin
+            goarch: arm64
+          - target: macos-x86_64
+            executable: utsei-core
+            goos: darwin
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build standalone Go binary
+        env:
+          CGO_ENABLED: 0
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          EXECUTABLE: ${{ matrix.executable }}
+        run: go build -trimpath -o "package/$EXECUTABLE" .
+      - name: Package release asset
+        shell: bash
+        env:
+          EXECUTABLE: ${{ matrix.executable }}
+          ASSET: utsei-core-${{ matrix.target }}.zip
+        run: |
+          test -s "package/$EXECUTABLE"
+          mkdir -p release
+          cp LICENSE package/
+          cd package
+          python -m zipfile -c "../release/$ASSET" "$EXECUTABLE" LICENSE
+          python -m zipfile -t "../release/$ASSET"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: utsei-core-${{ matrix.target }}
+          path: release/utsei-core-${{ matrix.target }}.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: core-release-${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: utsei-core-*
+          merge-multiple: true
+          path: release
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="core-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:12}"
+          assets=(release/utsei-core-{windows-x86_64,linux-x86_64,macos-arm64,macos-x86_64}.zip)
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Utsei Core $GITHUB_RUN_NUMBER" --generate-notes "${assets[@]}"
+          fi
