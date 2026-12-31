@@ -51,22 +51,23 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           EXECUTABLE: ${{ matrix.executable }}
         run: go build -trimpath -o "package/$EXECUTABLE" .
-      - name: Package release asset
+      - name: Stage standalone binary
         shell: bash
         env:
           EXECUTABLE: ${{ matrix.executable }}
-          ASSET: utsei-core-${{ matrix.target }}.zip
+          TARGET: ${{ matrix.target }}
         run: |
           test -s "package/$EXECUTABLE"
           mkdir -p release
-          cp LICENSE package/
-          cd package
-          python -m zipfile -c "../release/$ASSET" "$EXECUTABLE" LICENSE
-          python -m zipfile -t "../release/$ASSET"
+          asset="utsei-core-$TARGET"
+          if [[ "$EXECUTABLE" == *.exe ]]; then
+            asset="$asset.exe"
+          fi
+          cp "package/$EXECUTABLE" "release/$asset"
       - uses: actions/upload-artifact@v6
         with:
           name: utsei-core-${{ matrix.target }}
-          path: release/utsei-core-${{ matrix.target }}.zip
+          path: release/
           if-no-files-found: error
 
   release:
@@ -77,6 +78,9 @@ jobs:
     concurrency:
       group: core-release-${{ github.sha }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
           pattern: utsei-core-*
@@ -87,7 +91,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="core-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:12}"
-          assets=(release/utsei-core-{windows-x86_64,linux-x86_64,macos-arm64,macos-x86_64}.zip)
+          assets=(
+            release/utsei-core-windows-x86_64.exe
+            release/utsei-core-linux-x86_64
+            release/utsei-core-macos-arm64
+            release/utsei-core-macos-x86_64
+            LICENSE
+          )
           for asset in "${assets[@]}"; do
             test -s "$asset"
           done

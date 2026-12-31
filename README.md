@@ -74,9 +74,9 @@ License: MIT
 [Core checks](.github/workflows/checks.yml) run formatting, vet, race-enabled
 tests, and a build for pull requests to `main`.
 [Core release](.github/workflows/release.yml) runs those checks again on a
-push to `main`, then publishes ZIPs for Linux x86-64, Windows x86-64, macOS
+push to `main`, then publishes standalone executables for Linux x86-64, Windows x86-64, macOS
 Apple Silicon, and macOS Intel.
 
-Download the ZIP for your platform from
-[GitHub Releases](https://github.com/utsei/core/releases), extract it, and run
-`./utsei-core` or `utsei-core.exe` on Windows.
+Download the executable for your platform from
+[GitHub Releases](https://github.com/utsei/core/releases). On Linux and macOS,
+mark it executable with `chmod +x <downloaded-filename>` before running it.
