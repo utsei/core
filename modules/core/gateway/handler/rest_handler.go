@@ -5,9 +5,9 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/utsei/relay/modules/core/gateway/domain/service"
-	"github.com/utsei/relay/modules/core/gateway/dto/request"
-	"github.com/utsei/relay/modules/core/gateway/errs"
+	"github.com/utsei/core/modules/core/gateway/domain/service"
+	"github.com/utsei/core/modules/core/gateway/dto/request"
+	"github.com/utsei/core/modules/core/gateway/errs"
 )
 
 type RESTHandler struct {

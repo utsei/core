@@ -3,8 +3,8 @@ package app
 import (
 	"net/http"
 
-	"github.com/utsei/relay/internal/pkg/config"
-	"github.com/utsei/relay/internal/pkg/hub"
+	"github.com/utsei/core/internal/pkg/config"
+	"github.com/utsei/core/internal/pkg/hub"
 )
 
 // Module represents a self-contained application module.

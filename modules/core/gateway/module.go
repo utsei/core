@@ -3,10 +3,10 @@ package gateway
 import (
 	"net/http"
 
-	"github.com/utsei/relay/internal/pkg/config"
-	"github.com/utsei/relay/internal/pkg/hub"
-	"github.com/utsei/relay/modules/core/gateway/domain/service"
-	"github.com/utsei/relay/modules/core/gateway/handler"
+	"github.com/utsei/core/internal/pkg/config"
+	"github.com/utsei/core/internal/pkg/hub"
+	"github.com/utsei/core/modules/core/gateway/domain/service"
+	"github.com/utsei/core/modules/core/gateway/handler"
 )
 
 type Module struct {

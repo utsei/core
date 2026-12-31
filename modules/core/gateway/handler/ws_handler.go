@@ -6,10 +6,10 @@ import (
 	"net/http"
 
 	"github.com/gorilla/websocket"
-	"github.com/utsei/relay/internal/pkg/hub"
-	"github.com/utsei/relay/modules/core/gateway/domain/entity"
-	"github.com/utsei/relay/modules/core/gateway/domain/service"
-	"github.com/utsei/relay/modules/core/gateway/dto/request"
+	"github.com/utsei/core/internal/pkg/hub"
+	"github.com/utsei/core/modules/core/gateway/domain/entity"
+	"github.com/utsei/core/modules/core/gateway/domain/service"
+	"github.com/utsei/core/modules/core/gateway/dto/request"
 )
 
 type WSHandler struct {
@@ -47,10 +47,10 @@ func (h *WSHandler) Connect(w http.ResponseWriter, r *http.Request) {
 	h.hub.Register(conn)
 	defer func() {
 		h.hub.Unregister(conn)
-		log.Printf("stage disconnected (total=%d)", h.hub.ClientCount())
+		log.Printf("body disconnected (total=%d)", h.hub.ClientCount())
 	}()
 
-	log.Printf("stage connected (total=%d)", h.hub.ClientCount())
+	log.Printf("body connected (total=%d)", h.hub.ClientCount())
 
 	for {
 		_, msg, err := conn.ReadMessage()

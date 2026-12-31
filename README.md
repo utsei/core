@@ -1,6 +1,6 @@
-utsei/relay is the Go API gateway for Utsei. It follows a modular monolith
+utsei/core is the Go API gateway for Utsei. It follows a modular monolith
 layout (internal/app, internal/pkg, modules/core) and bridges AI clients
-(utsei/link) with 3D embodiment runtimes (utsei/stage).
+(utsei/nerve) with 3D embodiment runtimes (utsei/body).
 
 Structure:
 ```text
@@ -27,11 +27,11 @@ Two APIs:
 ```text
 REST Control API (/api/v1)
   GET  /healthz                   Health check
-  GET  /api/v1/status             Active WebSocket stages and last event
+  GET  /api/v1/status             Active WebSocket clients and last event
   POST /api/v1/commands           Broadcast expression, motion, look_at, or speak
 
 WebSocket Realtime API
-  GET  /ws                        Bidirectional JSON event stream for utsei/stage
+  GET  /ws                        Bidirectional JSON event stream for utsei/body
 ```
 
 Events:

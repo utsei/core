@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/utsei/relay/internal/pkg/hub"
-	"github.com/utsei/relay/modules/core/gateway/domain/entity"
-	"github.com/utsei/relay/modules/core/gateway/dto/request"
-	"github.com/utsei/relay/modules/core/gateway/dto/response"
-	"github.com/utsei/relay/modules/core/gateway/errs"
+	"github.com/utsei/core/internal/pkg/hub"
+	"github.com/utsei/core/modules/core/gateway/domain/entity"
+	"github.com/utsei/core/modules/core/gateway/dto/request"
+	"github.com/utsei/core/modules/core/gateway/dto/response"
+	"github.com/utsei/core/modules/core/gateway/errs"
 )
 
 type GatewayService struct {

@@ -3,9 +3,9 @@ package health
 import (
 	"net/http"
 
-	"github.com/utsei/relay/internal/pkg/config"
-	"github.com/utsei/relay/internal/pkg/hub"
-	"github.com/utsei/relay/modules/core/health/handler"
+	"github.com/utsei/core/internal/pkg/config"
+	"github.com/utsei/core/internal/pkg/hub"
+	"github.com/utsei/core/modules/core/health/handler"
 )
 
 type Module struct {

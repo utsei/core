@@ -1,4 +1,4 @@
-module github.com/utsei/relay
+module github.com/utsei/core
 
 go 1.23
 

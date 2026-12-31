@@ -20,7 +20,7 @@ func ListenAndServe(addr string, handler http.Handler) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("utsei/relay listening on %s", addr)
+		log.Printf("utsei/core listening on %s", addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

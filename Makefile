@@ -9,7 +9,7 @@ help: ## Show available make commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
 build: ## Build Go binary
-	$(GO) build -o bin/relay .
+	$(GO) build -o bin/core .
 
 run: ## Run Go server
 	$(GO) run main.go
@@ -17,7 +17,7 @@ run: ## Run Go server
 test: ## Run all Go tests
 	$(GO) test ./...
 
-docker-up: ## Build and run relay with Docker Compose
+docker-up: ## Build and run core with Docker Compose
 	$(DOCKER_COMPOSE) up --build -d
 
 docker-down: ## Stop Docker Compose stack

@@ -3,9 +3,9 @@ package main
 import (
 	"log"
 
-	"github.com/utsei/relay/internal/app"
-	"github.com/utsei/relay/modules/core/gateway"
-	"github.com/utsei/relay/modules/core/health"
+	"github.com/utsei/core/internal/app"
+	"github.com/utsei/core/modules/core/gateway"
+	"github.com/utsei/core/modules/core/health"
 )
 
 func main() {

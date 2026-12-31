@@ -3,7 +3,7 @@ package response
 import (
 	"encoding/json"
 
-	"github.com/utsei/relay/modules/core/gateway/domain/entity"
+	"github.com/utsei/core/modules/core/gateway/domain/entity"
 )
 
 type StatusResponse struct {
