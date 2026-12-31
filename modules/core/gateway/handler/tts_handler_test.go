@@ -30,10 +30,10 @@ func TestTTSHandler(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			invoked := false
-			handler := ttsHandler(func(_ context.Context, text string) (speechAudio, error) {
+			handler := ttsHandler(func(_ context.Context, req ttsRequest) (speechAudio, error) {
 				invoked = true
-				if text != strings.TrimSpace(tc.text) {
-					t.Fatalf("synthesized text = %q", text)
+				if req.Text != strings.TrimSpace(tc.text) {
+					t.Fatalf("synthesized text = %q", req.Text)
 				}
 				return speechAudio{Data: []byte(tc.mp3), ContentType: "audio/mpeg"}, tc.err
 			})
@@ -220,5 +220,173 @@ func TestLastStderrLine(t *testing.T) {
 	}
 	if got := lastStderrLine([]byte("  \n\t\n")); got != "" {
 		t.Fatalf("expected empty string, got %q", got)
+	}
+}
+
+func TestResolveTTSParams(t *testing.T) {
+	half := 0.5
+	zero := 0.0
+	customSpeed := 1.35
+	customPitch := -2.0
+	customVolume := -4.0
+
+	sad := resolveTTSParams(ttsRequest{Text: "Sorry", Emotion: "sad"}, "bf_emma", "en-gb", 1.0)
+	if math.Abs(sad.Speed-0.86) > 1e-6 || math.Abs(sad.PitchSemitones-(-1.1)) > 1e-6 || math.Abs(sad.VolumeDB-(-2.5)) > 1e-6 {
+		t.Fatalf("unexpected sad preset: %+v", sad)
+	}
+
+	sadHalf := resolveTTSParams(ttsRequest{Text: "Sorry", Emotion: "sad", Intensity: &half}, "bf_emma", "en-gb", 1.0)
+	if math.Abs(sadHalf.Speed-0.93) > 1e-6 || math.Abs(sadHalf.PitchSemitones-(-0.55)) > 1e-6 || math.Abs(sadHalf.VolumeDB-(-1.25)) > 1e-6 {
+		t.Fatalf("unexpected half-intensity sad preset: %+v", sadHalf)
+	}
+
+	sadZero := resolveTTSParams(ttsRequest{Text: "Sorry", Emotion: "sad", Intensity: &zero}, "bf_emma", "en-gb", 1.0)
+	if sadZero.Speed != 1.0 || sadZero.PitchSemitones != 0 || sadZero.VolumeDB != 0 {
+		t.Fatalf("expected neutral at zero intensity, got %+v", sadZero)
+	}
+
+	override := resolveTTSParams(ttsRequest{
+		Text:    "Hello",
+		Emotion: "happy",
+		Voice:   "af_sarah:60,am_adam:40",
+		Speed:   &customSpeed,
+		Pitch:   &customPitch,
+		Volume:  &customVolume,
+	}, "bf_emma", "en-gb", 1.0)
+	if override.Voice != "af_sarah:60,am_adam:40" || override.Lang != "" {
+		t.Fatalf("expected overridden voice with cleared lang, got %+v", override)
+	}
+	if override.Speed != customSpeed || override.PitchSemitones != customPitch || override.VolumeDB != customVolume {
+		t.Fatalf("unexpected overridden values: %+v", override)
+	}
+
+	unknown := resolveTTSParams(ttsRequest{Text: "Blink", Emotion: "blink"}, "bf_emma", "en-gb", 1.05)
+	if unknown.Speed != 1.05 || unknown.PitchSemitones != 0 || unknown.VolumeDB != 0 {
+		t.Fatalf("expected base neutral params for blink, got %+v", unknown)
+	}
+}
+
+func TestBuildEdgeTTSArgs(t *testing.T) {
+	neutral := buildEdgeTTSArgs(ttsParams{Voice: "en-GB-SoniaNeural", Speed: 1.0})
+	if strings.Join(neutral, " ") != "--no-progress --voice en-GB-SoniaNeural" {
+		t.Fatalf("unexpected neutral args: %v", neutral)
+	}
+
+	sad := buildEdgeTTSArgs(resolveTTSParams(ttsRequest{Text: "Oh no", Emotion: "sad"}, "en-GB-SoniaNeural", "", 1.0))
+	want := "--no-progress --voice en-GB-SoniaNeural --rate=-14% --pitch=-8Hz --volume=-25%"
+	if strings.Join(sad, " ") != want {
+		t.Fatalf("got %q, want %q", strings.Join(sad, " "), want)
+	}
+}
+
+func TestKokoroEmotionAndOverrides(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer lis.Close()
+
+	var gotReq kokoroSynthesizeRequest
+	srv := grpc.NewServer(grpc.ForceServerCodec(kokoroServerTestCodec{}))
+	srv.RegisterService(&grpc.ServiceDesc{
+		ServiceName: "tts.TTSService",
+		HandlerType: (*any)(nil),
+		Methods: []grpc.MethodDesc{
+			{
+				MethodName: "Synthesize",
+				Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+					if err := dec(&gotReq); err != nil {
+						return nil, err
+					}
+					pcm := make([]byte, 8)
+					return &kokoroSynthesizeResponse{AudioPCM: pcm, SampleRate: 24000}, nil
+				},
+			},
+		},
+	}, new(any))
+	go func() { _ = srv.Serve(lis) }()
+	defer srv.Stop()
+
+	handler := NewTTSHandlerWithConfig(TTSConfig{
+		Provider:       "kokoro",
+		KokoroGRPCAddr: lis.Addr().String(),
+		KokoroVoice:    "bf_emma",
+		KokoroLang:     "en-gb",
+		KokoroSpeed:    1.0,
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/tts", strings.NewReader(`{"text":"I am sorry.","emotion":"sad","intensity":1,"voice":"af_heart"}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if gotReq.VoiceName != "af_heart" || gotReq.LangCode != "en-us" {
+		t.Fatalf("expected overridden voice/lang, got %+v", gotReq)
+	}
+	if math.Abs(float64(gotReq.Speed)-0.86) > 1e-5 {
+		t.Fatalf("speed = %v, want 0.86", gotReq.Speed)
+	}
+	if rec.Header().Get("X-Utsei-TTS-Provider") != "kokoro" {
+		t.Fatalf("provider header = %q, want kokoro", rec.Header().Get("X-Utsei-TTS-Provider"))
+	}
+	if rec.Header().Get("X-Utsei-TTS-Pitch-Semitones") != "-1.10" {
+		t.Fatalf("pitch header = %q, want -1.10", rec.Header().Get("X-Utsei-TTS-Pitch-Semitones"))
+	}
+	if rec.Header().Get("X-Utsei-TTS-Volume-DB") != "-2.50" {
+		t.Fatalf("volume header = %q, want -2.50", rec.Header().Get("X-Utsei-TTS-Volume-DB"))
+	}
+	if rec.Header().Get("X-Utsei-TTS-Emotion") != "sad" {
+		t.Fatalf("emotion header = %q, want sad", rec.Header().Get("X-Utsei-TTS-Emotion"))
+	}
+}
+
+func TestInferEmotionFromText(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want string
+	}{
+		{text: "I'm really sorry, I feel so tired and lonely...", want: "sad"},
+		{text: "Yay, that's awesome! Thank you so much!", want: "happy"},
+		{text: "Stop! This is ridiculous and unacceptable!", want: "angry"},
+		{text: "Whoa, seriously?! No way!", want: "surprised"},
+		{text: "Breathe slowly, stay calm and rest.", want: "relaxed"},
+		{text: "The server is listening on port 8080.", want: ""},
+	} {
+		got, intensity := inferEmotionFromText(tc.text)
+		if got != tc.want {
+			t.Fatalf("inferEmotionFromText(%q) = (%q, %.2f), want %q", tc.text, got, intensity, tc.want)
+		}
+		if tc.want != "" && (intensity < 0.45 || intensity > 0.95) {
+			t.Fatalf("unexpected intensity %.2f for %q", intensity, tc.text)
+		}
+	}
+}
+
+func TestAutoProsodyDisabledAndStrength(t *testing.T) {
+	// Without an emotion tag, text mood should adjust prosody automatically.
+	autoSad := resolveTTSParamsWithOptions(ttsRequest{Text: "I'm sorry..."}, "bf_emma", "en-gb", 1.0, true, 1.0)
+	if autoSad.Emotion != "sad" || autoSad.Speed >= 1.0 || autoSad.PitchSemitones >= 0 {
+		t.Fatalf("expected auto-inferred sad prosody, got %+v", autoSad)
+	}
+
+	// Explicit neutral tag keeps delivery flat.
+	neutral := resolveTTSParamsWithOptions(ttsRequest{Text: "I'm sorry...", Emotion: "neutral"}, "bf_emma", "en-gb", 1.0, true, 1.0)
+	if neutral.Emotion != "" || neutral.Speed != 1.0 || neutral.PitchSemitones != 0 || neutral.VolumeDB != 0 {
+		t.Fatalf("expected flat prosody for explicit neutral, got %+v", neutral)
+	}
+
+	// Disabling auto-prosody keeps emotion adjustment off while preserving manual overrides.
+	customSpeed := 1.2
+	disabled := resolveTTSParamsWithOptions(ttsRequest{Text: "Yay! Awesome!", Emotion: "happy", Speed: &customSpeed}, "bf_emma", "en-gb", 1.0, false, 1.0)
+	if disabled.Emotion != "" || disabled.Speed != 1.2 || disabled.PitchSemitones != 0 || disabled.VolumeDB != 0 {
+		t.Fatalf("expected disabled auto-prosody with manual speed override, got %+v", disabled)
+	}
+
+	// Strength scales prosody amplitude proportionally.
+	half := resolveTTSParamsWithOptions(ttsRequest{Text: "Sorry", Emotion: "sad"}, "bf_emma", "en-gb", 1.0, true, 0.5)
+	if math.Abs(half.PitchSemitones-(-0.55)) > 1e-6 || math.Abs(half.VolumeDB-(-1.25)) > 1e-6 {
+		t.Fatalf("expected half-strength sad prosody, got %+v", half)
 	}
 }

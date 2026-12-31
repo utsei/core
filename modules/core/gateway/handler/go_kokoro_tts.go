@@ -128,14 +128,20 @@ func newKokoroGRPCSynthesizer(cfg TTSConfig, addr string) (providerSynthesizer, 
 		return nil, fmt.Errorf("invalid KOKORO_GRPC_ADDR %q: %w", addr, err)
 	}
 
-	voice, lang, speed := normalizeKokoroParams(cfg)
-	return func(ctx context.Context, text string) (speechAudio, error) {
+	baseVoice, baseLang, baseSpeed := normalizeKokoroParams(cfg)
+	autoProsody, strength := normalizeProsodyOptions(cfg)
+	return func(ctx context.Context, req ttsRequest) (speechAudio, error) {
+		params := resolveTTSParamsWithOptions(req, baseVoice, baseLang, baseSpeed, autoProsody, strength)
+		lang := params.Lang
+		if lang == "" {
+			lang = inferKokoroLang(params.Voice)
+		}
 		var resp kokoroSynthesizeResponse
 		err := conn.Invoke(ctx, kokoroSynthesizeMethod, &kokoroSynthesizeRequest{
-			Text:      text,
-			VoiceName: voice,
+			Text:      params.Text,
+			VoiceName: params.Voice,
 			LangCode:  lang,
-			Speed:     float32(speed),
+			Speed:     float32(params.Speed),
 		}, &resp)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -166,21 +172,28 @@ func newKokoroGRPCSynthesizer(cfg TTSConfig, addr string) (providerSynthesizer, 
 			return speechAudio{}, errKokoroUnavailable
 		}
 		return speechAudio{
-			Data:        wav,
-			ContentType: "audio/wav",
+			Data:           wav,
+			ContentType:    "audio/wav",
+			Provider:       "kokoro",
+			Emotion:        params.Emotion,
+			PitchSemitones: params.PitchSemitones,
+			VolumeDB:       params.VolumeDB,
 		}, nil
 	}, nil
 }
 
 func newKokoroCLISynthesizer(cfg TTSConfig, binary string) providerSynthesizer {
-	voice, _, speed := normalizeKokoroParams(cfg)
+	baseVoice, baseLang, baseSpeed := normalizeKokoroParams(cfg)
+	autoProsody, strength := normalizeProsodyOptions(cfg)
 	modelPath := strings.TrimSpace(cfg.KokoroModel)
 	libPath := strings.TrimSpace(cfg.KokoroLib)
 	voiceDir := strings.TrimSpace(cfg.KokoroVoiceDir)
 	vocabPath := strings.TrimSpace(cfg.KokoroVocab)
-	speedStr := strconv.FormatFloat(speed, 'f', -1, 64)
 
-	return func(ctx context.Context, text string) (speechAudio, error) {
+	return func(ctx context.Context, req ttsRequest) (speechAudio, error) {
+		params := resolveTTSParamsWithOptions(req, baseVoice, baseLang, baseSpeed, autoProsody, strength)
+		speedStr := strconv.FormatFloat(params.Speed, 'f', -1, 64)
+
 		tmpDir, err := os.MkdirTemp("", "utsei-kokoro-*")
 		if err != nil {
 			return speechAudio{}, err
@@ -190,7 +203,7 @@ func newKokoroCLISynthesizer(cfg TTSConfig, binary string) providerSynthesizer {
 		outBase := filepath.Join(tmpDir, "speech")
 		args := []string{
 			"--text", "-",
-			"--voice", voice,
+			"--voice", params.Voice,
 			"--speed", speedStr,
 			"--format", "wav",
 			"--out", outBase,
@@ -209,7 +222,7 @@ func newKokoroCLISynthesizer(cfg TTSConfig, binary string) providerSynthesizer {
 		}
 
 		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Stdin = strings.NewReader(text)
+		cmd.Stdin = strings.NewReader(params.Text)
 		output, err := cmd.CombinedOutput()
 		if ctx.Err() != nil {
 			return speechAudio{}, ctx.Err()
@@ -242,8 +255,12 @@ func newKokoroCLISynthesizer(cfg TTSConfig, binary string) providerSynthesizer {
 			return speechAudio{}, fmt.Errorf("Kokoro WAV output exceeded %d bytes", maxTTSAudioBytes)
 		}
 		return speechAudio{
-			Data:        wav,
-			ContentType: "audio/wav",
+			Data:           wav,
+			ContentType:    "audio/wav",
+			Provider:       "kokoro",
+			Emotion:        params.Emotion,
+			PitchSemitones: params.PitchSemitones,
+			VolumeDB:       params.VolumeDB,
 		}, nil
 	}
 }

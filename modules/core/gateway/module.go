@@ -28,18 +28,20 @@ func (m *Module) Initialize(cfg config.Config, eventHub *hub.Hub) error {
 	m.rest = handler.NewRESTHandler(svc)
 	m.ws = handler.NewWSHandler(eventHub, svc, cfg.AllowedOrigins)
 	m.tts = handler.NewTTSHandlerWithConfig(handler.TTSConfig{
-		Provider:       cfg.TTSProvider,
-		EdgeTTSBinary:  cfg.EdgeTTSBinary,
-		EdgeTTSVoice:   cfg.EdgeTTSVoice,
-		KokoroGRPCAddr: cfg.KokoroGRPCAddr,
-		KokoroBin:      cfg.KokoroBin,
-		KokoroVoice:    cfg.KokoroVoice,
-		KokoroLang:     cfg.KokoroLang,
-		KokoroSpeed:    cfg.KokoroSpeed,
-		KokoroModel:    cfg.KokoroModel,
-		KokoroLib:      cfg.KokoroLib,
-		KokoroVoiceDir: cfg.KokoroVoiceDir,
-		KokoroVocab:    cfg.KokoroVocab,
+		Provider:           cfg.TTSProvider,
+		DisableAutoProsody: !cfg.TTSAutoProsody,
+		ProsodyStrength:    cfg.TTSProsodyStrength,
+		EdgeTTSBinary:      cfg.EdgeTTSBinary,
+		EdgeTTSVoice:       cfg.EdgeTTSVoice,
+		KokoroGRPCAddr:     cfg.KokoroGRPCAddr,
+		KokoroBin:          cfg.KokoroBin,
+		KokoroVoice:        cfg.KokoroVoice,
+		KokoroLang:         cfg.KokoroLang,
+		KokoroSpeed:        cfg.KokoroSpeed,
+		KokoroModel:        cfg.KokoroModel,
+		KokoroLib:          cfg.KokoroLib,
+		KokoroVoiceDir:     cfg.KokoroVoiceDir,
+		KokoroVocab:        cfg.KokoroVocab,
 	})
 	return nil
 }

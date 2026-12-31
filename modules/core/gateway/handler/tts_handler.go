@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,27 +35,41 @@ var (
 
 // TTSConfig configures speech synthesis providers for /api/v1/tts.
 type TTSConfig struct {
-	Provider       string
-	EdgeTTSBinary  string
-	EdgeTTSVoice   string
-	KokoroGRPCAddr string
-	KokoroBin      string
-	KokoroVoice    string
-	KokoroLang     string
-	KokoroSpeed    float64
-	KokoroModel    string
-	KokoroLib      string
-	KokoroVoiceDir string
-	KokoroVocab    string
+	Provider           string
+	DisableAutoProsody bool
+	ProsodyStrength    float64
+	EdgeTTSBinary      string
+	EdgeTTSVoice       string
+	KokoroGRPCAddr     string
+	KokoroBin          string
+	KokoroVoice        string
+	KokoroLang         string
+	KokoroSpeed        float64
+	KokoroModel        string
+	KokoroLib          string
+	KokoroVoiceDir     string
+	KokoroVocab        string
 }
 
 type speechAudio struct {
-	Data        []byte
-	ContentType string
+	Data           []byte
+	ContentType    string
+	Provider       string
+	Emotion        string
+	PitchSemitones float64
+	VolumeDB       float64
 }
 
 type speechSynthesizer func(context.Context, string) ([]byte, error)
-type providerSynthesizer func(context.Context, string) (speechAudio, error)
+type providerSynthesizer func(context.Context, ttsRequest) (speechAudio, error)
+
+func normalizeProsodyOptions(cfg TTSConfig) (autoProsody bool, strength float64) {
+	strength = cfg.ProsodyStrength
+	if strength <= 0 {
+		strength = 1.0
+	}
+	return !cfg.DisableAutoProsody, clampFloat(strength, 0.0, 1.5)
+}
 
 func NewTTSHandler(binary, voice string) http.Handler {
 	return NewTTSHandlerWithConfig(TTSConfig{
@@ -69,7 +84,8 @@ func NewTTSHandlerWithConfig(cfg TTSConfig) http.Handler {
 	if provider == "" {
 		provider = "auto"
 	}
-	edgeSynth := newEdgeSynthesizer(cfg.EdgeTTSBinary, cfg.EdgeTTSVoice)
+	autoProsody, strength := normalizeProsodyOptions(cfg)
+	edgeSynth := newEdgeSynthesizerWithOptions(cfg.EdgeTTSBinary, cfg.EdgeTTSVoice, autoProsody, strength)
 
 	buildKokoro := func() (providerSynthesizer, error) {
 		if addr := strings.TrimSpace(cfg.KokoroGRPCAddr); addr != "" {
@@ -88,7 +104,7 @@ func NewTTSHandlerWithConfig(cfg TTSConfig) http.Handler {
 		kokoroSynth, err := buildKokoro()
 		if err != nil {
 			cfgErr := err
-			return ttsHandler(func(_ context.Context, _ string) (speechAudio, error) {
+			return ttsHandler(func(_ context.Context, _ ttsRequest) (speechAudio, error) {
 				return speechAudio{}, cfgErr
 			})
 		}
@@ -101,13 +117,13 @@ func NewTTSHandlerWithConfig(cfg TTSConfig) http.Handler {
 			}
 			return ttsHandler(edgeSynth)
 		}
-		return ttsHandler(func(ctx context.Context, text string) (speechAudio, error) {
-			audio, err := kokoroSynth(ctx, text)
+		return ttsHandler(func(ctx context.Context, req ttsRequest) (speechAudio, error) {
+			audio, err := kokoroSynth(ctx, req)
 			if err == nil || ctx.Err() != nil || (!errors.Is(err, errKokoroUnavailable) && !errors.Is(err, exec.ErrNotFound)) {
 				return audio, err
 			}
 			log.Printf("utsei/core: go-kokoro-tts unavailable (%v), falling back to Edge TTS", err)
-			fallback, edgeErr := edgeSynth(ctx, text)
+			fallback, edgeErr := edgeSynth(ctx, req)
 			if errors.Is(edgeErr, exec.ErrNotFound) {
 				return speechAudio{}, err
 			}
@@ -117,42 +133,66 @@ func NewTTSHandlerWithConfig(cfg TTSConfig) http.Handler {
 }
 
 func newEdgeSynthesizer(binary, voice string) providerSynthesizer {
-	if strings.TrimSpace(voice) == "" {
-		voice = defaultTTSVoice
+	return newEdgeSynthesizerWithOptions(binary, voice, true, 1.0)
+}
+
+func newEdgeSynthesizerWithOptions(binary, voice string, autoProsody bool, strength float64) providerSynthesizer {
+	baseVoice := strings.TrimSpace(voice)
+	if baseVoice == "" {
+		baseVoice = defaultTTSVoice
 	}
 	if strings.TrimSpace(binary) == "" {
 		binary = "edge-tts"
 	}
-	generate := func(ctx context.Context, text string) ([]byte, error) {
-		audio, err := exec.CommandContext(ctx, binary, "--no-progress", "--voice", voice, "--text="+text, "--write-media", "-").Output()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			detail := lastStderrLine(exitErr.Stderr)
-			if isTemporaryEdgeError(exitErr.Stderr) {
-				if detail != "" {
-					return nil, fmt.Errorf("%w: %s", errEdgeUnavailable, detail)
+	return func(ctx context.Context, req ttsRequest) (speechAudio, error) {
+		params := resolveTTSParamsWithOptions(req, baseVoice, "", 1.0, autoProsody, strength)
+		args := buildEdgeTTSArgs(params)
+		generate := func(ctx context.Context, text string) ([]byte, error) {
+			cmdArgs := append(append([]string(nil), args...), "--text="+text, "--write-media", "-")
+			audio, err := exec.CommandContext(ctx, binary, cmdArgs...).Output()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				detail := lastStderrLine(exitErr.Stderr)
+				if isTemporaryEdgeError(exitErr.Stderr) {
+					if detail != "" {
+						return nil, fmt.Errorf("%w: %s", errEdgeUnavailable, detail)
+					}
+					return nil, errEdgeUnavailable
 				}
+				if detail != "" {
+					return nil, fmt.Errorf("%w: %s", err, detail)
+				}
+			}
+			if err == nil && len(audio) == 0 {
 				return nil, errEdgeUnavailable
 			}
-			if detail != "" {
-				return nil, fmt.Errorf("%w: %s", err, detail)
-			}
+			return audio, err
 		}
-		if err == nil && len(audio) == 0 {
-			return nil, errEdgeUnavailable
-		}
-		return audio, err
-	}
-	return func(ctx context.Context, text string) (speechAudio, error) {
-		audio, err := synthesizeSpeech(ctx, text, generate)
+		audio, err := synthesizeSpeech(ctx, params.Text, generate)
 		return speechAudio{
 			Data:        audio,
 			ContentType: "audio/mpeg",
+			Provider:    "edge",
+			Emotion:     params.Emotion,
 		}, err
 	}
+}
+
+func buildEdgeTTSArgs(params ttsParams) []string {
+	args := []string{"--no-progress", "--voice", params.Voice}
+	if rate := edgeRateArg(params.Speed); rate != 0 {
+		args = append(args, fmt.Sprintf("--rate=%+d%%", rate))
+	}
+	if pitch := edgePitchHzArg(params.PitchSemitones); pitch != 0 {
+		args = append(args, fmt.Sprintf("--pitch=%+dHz", pitch))
+	}
+	if volume := edgeVolumePercentArg(params.VolumeDB); volume != 0 {
+		args = append(args, fmt.Sprintf("--volume=%+d%%", volume))
+	}
+	return args
 }
 
 func lastStderrLine(stderr []byte) string {
@@ -230,9 +270,7 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 	active := make(chan struct{}, 2)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-		var payload struct {
-			Text string `json:"text"`
-		}
+		var payload ttsRequest
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid speech request"})
 			return
@@ -242,6 +280,7 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "speech text must contain 1 to 4000 bytes"})
 			return
 		}
+		payload.Text = text
 
 		select {
 		case active <- struct{}{}:
@@ -253,7 +292,7 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 
 		ctx, cancel := context.WithTimeout(r.Context(), ttsRequestTimeout)
 		defer cancel()
-		audio, err := synthesize(ctx, text)
+		audio, err := synthesize(ctx, payload)
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
 			return
@@ -281,6 +320,18 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 		contentType := audio.ContentType
 		if contentType == "" {
 			contentType = "audio/mpeg"
+		}
+		if audio.Provider != "" {
+			w.Header().Set("X-Utsei-TTS-Provider", audio.Provider)
+		}
+		if audio.Emotion != "" {
+			w.Header().Set("X-Utsei-TTS-Emotion", audio.Emotion)
+		}
+		if audio.PitchSemitones != 0 {
+			w.Header().Set("X-Utsei-TTS-Pitch-Semitones", strconv.FormatFloat(audio.PitchSemitones, 'f', 2, 64))
+		}
+		if audio.VolumeDB != 0 {
+			w.Header().Set("X-Utsei-TTS-Volume-DB", strconv.FormatFloat(audio.VolumeDB, 'f', 2, 64))
 		}
 		w.Header().Set("Content-Type", contentType)
 		_, _ = w.Write(audio.Data)
