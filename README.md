@@ -51,6 +51,10 @@ go mod tidy
 make run
 ```
 
+For development, install [Air](https://github.com/air-verse/air) and make
+sure `air` is on your PATH. Run `make dev` to rebuild and restart Core when
+Go sources change. The settings live in `air.toml`.
+
 Or with Docker:
 ```bash
 make docker-up
