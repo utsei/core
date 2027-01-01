@@ -2,6 +2,7 @@ package handler
 
 import (
 	"math"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -34,7 +35,8 @@ type emotionProsody struct {
 }
 
 var emotionProsodyPresets = map[string]emotionProsody{
-	"happy":     {speedMult: 1.06, pitchSemitones: 0.50, volumeDB: 0.5},
+	"scared":    {speedMult: 0.91, pitchSemitones: 1.65, volumeDB: -2.8},
+	"happy":     {speedMult: 1.10, pitchSemitones: 1.15, volumeDB: 0.9},
 	"sad":       {speedMult: 0.88, pitchSemitones: -0.60, volumeDB: -2.0},
 	"angry":     {speedMult: 1.06, pitchSemitones: -0.35, volumeDB: 1.5},
 	"relaxed":   {speedMult: 0.92, pitchSemitones: -0.25, volumeDB: -0.8},
@@ -42,25 +44,26 @@ var emotionProsodyPresets = map[string]emotionProsody{
 }
 
 var emotionKeywords = map[string][]string{
-	"sad": {
+	"scared": {"afraid", "scared", "frightened", "terrified", "fear", "scary", "nervous", "takut", "seram", "ngeri", "ketakutan", "cemas", "panik"},
+	"sad": {"sedih", "maaf", "kecewa", "menangis", "nangis",
 		"sad", "sorry", "apologize", "apologies", "unfortunately", "miss", "missed",
 		"lonely", "hurt", "hurts", "heartbroken", "cry", "crying", "sigh", "tired",
 		"exhausted", "regret", "loss", "lost", "pain", "grief", "depressed", "hopeless",
 	},
-	"happy": {
+	"happy": {"senang", "seneng", "bahagia", "gembira", "asyik", "hore", "yeay", "lega", "yayyy",
 		"happy", "glad", "joy", "yay", "awesome", "great", "amazing", "wonderful",
 		"fantastic", "love", "lovely", "excited", "exciting", "congrats", "congratulations",
 		"thanks", "thank", "smile", "smiling", "laugh", "haha", "hehe", "brilliant",
 	},
-	"angry": {
+	"angry": {"marah", "kesal", "sebal",
 		"angry", "mad", "furious", "annoyed", "annoying", "frustrated", "hate",
 		"ridiculous", "unacceptable", "stop", "enough", "terrible", "awful", "worst",
 	},
-	"surprised": {
+	"surprised": {"kaget", "terkejut",
 		"whoa", "wow", "omg", "really", "seriously", "unbelievable", "shocked",
 		"surprised", "surprise", "no way", "wait", "what",
 	},
-	"relaxed": {
+	"relaxed": {"santai", "tenang",
 		"calm", "relax", "relaxed", "peaceful", "easy", "gentle", "quiet", "softly",
 		"breathe", "sleep", "goodnight", "rest", "chill", "slowly",
 	},
@@ -195,30 +198,76 @@ func splitTTSSegments(text string, maxSegments int) []string {
 	return segments
 }
 
-// buildSegmentRequests splits a reply into per-sentence requests so each sentence
-// can carry its own inferred emotion/prosody instead of forcing one mood across the whole reply.
+var moodCue = regexp.MustCompile(`(?i)\[(scared|happy|sad|angry|surprised|relaxed|neutral)\]`)
+var clauseBreak = regexp.MustCompile(`(?i)[,;:…—]+\s*|\s+(?:but|tapi|namun)\s+`)
+
+// A cue applies until the next cue or the end of the sentence.
+// Split unmarked clauses only when both sides carry different moods.
 func buildSegmentRequests(req ttsRequest, maxSegments int) []ttsRequest {
-	sentences := splitTTSSegments(req.Text, maxSegments)
-	explicit := strings.ToLower(strings.TrimSpace(req.Emotion))
-	requests := make([]ttsRequest, 0, len(sentences))
-	for _, sentence := range sentences {
-		segReq := req
-		segReq.Text = sentence
-		segReq.Segmented = false
-		if explicit == "neutral" {
-			segReq.Emotion = "neutral"
-		} else if detected, detectedIntensity := inferEmotionFromText(sentence); detected != "" {
-			segReq.Emotion = detected
-			intensity := detectedIntensity
-			segReq.Intensity = &intensity
-		} else if len(sentences) > 1 {
-			// Let neutral sentences breathe as neutral in multi-sentence replies.
-			segReq.Emotion = "neutral"
-			segReq.Intensity = nil
-		}
-		requests = append(requests, segReq)
+	var out []ttsRequest
+	fallback := strings.ToLower(strings.TrimSpace(req.Emotion))
+	if fallback == "fear" || fallback == "afraid" || fallback == "takut" {
+		fallback = "scared"
 	}
-	return requests
+	emit := func(text, cue string) {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return
+		}
+		if maxSegments > 0 && len(out) >= maxSegments {
+			out[len(out)-1].Text += " " + text
+			return
+		}
+		part := req
+		part.Text = text
+		part.Segmented = false
+		part.Emotion = fallback
+		if cue != "" {
+			part.Emotion = cue
+		} else if fallback != "neutral" {
+			if mood, amount := inferEmotionFromText(text); mood != "" {
+				part.Emotion = mood
+				if req.Intensity != nil {
+					amount *= clampFloat(*req.Intensity, 0, 1)
+				}
+				part.Intensity = &amount
+			} else if fallback == "" {
+				part.Emotion = "neutral"
+			}
+		}
+		out = append(out, part)
+	}
+	cue := ""
+	for _, sentence := range splitTTSSegments(req.Text, 0) {
+		start := 0
+		for _, m := range moodCue.FindAllStringSubmatchIndex(sentence, -1) {
+			emit(sentence[start:m[0]], cue)
+			cue = strings.ToLower(sentence[m[2]:m[3]])
+			start = m[1]
+		}
+		tail := sentence[start:]
+		if cue == "" && fallback != "neutral" {
+			start = 0
+			for _, m := range clauseBreak.FindAllStringIndex(tail, -1) {
+				cut := m[1]
+				if strings.TrimSpace(tail[m[0]:m[0]+1]) == "" {
+					cut = m[0]
+				}
+				left, _ := inferEmotionFromText(tail[start:cut])
+				right, _ := inferEmotionFromText(tail[cut:])
+				if left != "" && right != "" && left != right {
+					emit(tail[start:cut], "")
+					start = cut
+				}
+			}
+			tail = tail[start:]
+		}
+		emit(tail, cue)
+		if strings.TrimSpace(tail) != "" {
+			cue = ""
+		}
+	}
+	return out
 }
 
 func inferEmotionFromText(text string) (string, float64) {
@@ -260,7 +309,9 @@ func inferEmotionFromText(text string) (string, float64) {
 			scores["sad"] += 0.6
 		}
 	}
-	if hasSurprisePunct {
+	if scores["scared"] > 0 {
+		scores["scared"] += 0.5
+	} else if hasSurprisePunct {
 		scores["surprised"] += 1.2
 	} else if exclamations > 0 {
 		boost := math.Min(float64(exclamations)*0.45, 1.0)
@@ -275,7 +326,7 @@ func inferEmotionFromText(text string) (string, float64) {
 	}
 
 	// Keep deterministic tie-breaking order.
-	order := []string{"sad", "angry", "surprised", "happy", "relaxed"}
+	order := []string{"scared", "sad", "angry", "surprised", "happy", "relaxed"}
 	bestEmotion := ""
 	bestScore := 0.0
 	for _, emotion := range order {

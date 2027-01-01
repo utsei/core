@@ -98,6 +98,21 @@ via its **gRPC `tts-server` sidecar** (recommended — model stays loaded in
 memory) or its **`kokoro` CLI** (supports voice blending), with **Edge TTS**
 as fallback.
 
+### Expressive dialogue
+
+Body requests segmented audio. Core detects mood changes using English and
+Indonesian keywords. This does not change the synthesis language. For precise
+timing, place a cue before the words it controls, even within a sentence.
+
+```json
+{"segmented":true,"text":"[scared] Who's there? [happy] Oh, it's you!"}
+```
+
+Supported cues are `[scared]`, `[happy]`, `[sad]`, `[angry]`, `[surprised]`,
+`[relaxed]` and `[neutral]`. A cue lasts until another cue or the sentence
+ends. After 12 clips, remaining text stays in the last clip. Body applies
+Kokoro pitch and volume during playback. Edge applies them during synthesis.
+
 ### Prerequisites (for local go-kokoro-tts)
 
 1. **`espeak-ng`** on `PATH`

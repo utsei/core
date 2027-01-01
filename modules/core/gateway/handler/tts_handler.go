@@ -348,12 +348,13 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 }
 
 type ttsSegmentResponse struct {
-	Text           string  `json:"text"`
-	Emotion        string  `json:"emotion,omitempty"`
-	ContentType    string  `json:"content_type"`
-	PitchSemitones float64 `json:"pitch_semitones,omitempty"`
-	VolumeDB       float64 `json:"volume_db,omitempty"`
-	AudioBase64    string  `json:"audio_base64"`
+	Intensity      *float64 `json:"intensity,omitempty"`
+	Text           string   `json:"text"`
+	Emotion        string   `json:"emotion,omitempty"`
+	ContentType    string   `json:"content_type"`
+	PitchSemitones float64  `json:"pitch_semitones,omitempty"`
+	VolumeDB       float64  `json:"volume_db,omitempty"`
+	AudioBase64    string   `json:"audio_base64"`
 }
 
 type ttsSegmentedResponse struct {
@@ -364,6 +365,10 @@ type ttsSegmentedResponse struct {
 
 func serveSegmentedTTS(ctx context.Context, w http.ResponseWriter, payload ttsRequest, synthesize providerSynthesizer) {
 	segReqs := buildSegmentRequests(payload, maxTTSSegments)
+	if len(segReqs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "speech requires spoken text"})
+		return
+	}
 	resp := ttsSegmentedResponse{
 		Segments: make([]ttsSegmentResponse, 0, len(segReqs)),
 	}
@@ -407,6 +412,7 @@ func serveSegmentedTTS(ctx context.Context, w http.ResponseWriter, payload ttsRe
 		}
 		resp.Segments = append(resp.Segments, ttsSegmentResponse{
 			Text:           segReq.Text,
+			Intensity:      segReq.Intensity,
 			Emotion:        audio.Emotion,
 			ContentType:    contentType,
 			PitchSemitones: audio.PitchSemitones,

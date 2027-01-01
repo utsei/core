@@ -478,3 +478,21 @@ func TestTTSSegmentedHandler(t *testing.T) {
 		t.Fatalf("expected base64 audio in all segments: %+v", resp)
 	}
 }
+
+func TestMoodChanges(t *testing.T) {
+	for _, text := range []string{"Aku takut. Sekarang aku senang!", "Aku takut, tapi aku senang kamu datang!", "I'm scared but I'm happy you're here.", "[scared] Who is there? [happy] Oh, it's you!", "[scared] Wait, [happy] it's you!"} {
+		parts := buildSegmentRequests(ttsRequest{Text: text}, 12)
+		if len(parts) != 2 || parts[0].Emotion != "scared" || parts[1].Emotion != "happy" || strings.Contains(parts[0].Text+parts[1].Text, "[") {
+			t.Fatalf("%s: %+v", text, parts)
+		}
+		fear := resolveTTSParams(parts[0], "af_heart", "", 1)
+		joy := resolveTTSParams(parts[1], "af_heart", "", 1)
+		if fear.VolumeDB >= joy.VolumeDB || fear.Speed >= joy.Speed || fear.PitchSemitones == joy.PitchSemitones {
+			t.Fatal(fear, joy)
+		}
+	}
+	parts := buildSegmentRequests(ttsRequest{Text: "[scared] A. [happy] B. [sad] C."}, 2)
+	if len(parts) != 2 || parts[1].Text != "B. C." {
+		t.Fatal(parts)
+	}
+}
