@@ -123,30 +123,21 @@ wrapper exposes `proto/tts.TTSService` with voice blending and sentence
 chunking), bundles `espeak-ng`, ONNX Runtime `1.25.1`, `kokoro-v0_19.onnx`, and
 extracted `voices/*.bin` profiles, and exposes gRPC on `127.0.0.1:50051`.
 
-Run **only Kokoro** in Docker (and run Core locally):
+Each Compose project manages one container, `core` or `kokoro`. The Make
+targets create the shared external network `utsei` on demand. It
+survives either project shutting down. If you use Compose directly, run
+`make docker-network` once before starting the services.
 
-```sh
-make kokoro-up
-# or: docker compose -f docker-compose.kokoro.yml up --build -d
-make kokoro-logs
+| Container | Start | Logs | Stop and remove |
+| --- | --- | --- | --- |
+| `core` | `make docker-up` | `make docker-logs` | `make docker-down` |
+| `kokoro` | `make kokoro-up` | `make kokoro-logs` | `make kokoro-down` |
 
-# In another terminal, run Core locally:
-KOKORO_GRPC_ADDR=127.0.0.1:50051 make run
-```
-
-Run **only Core** in Docker:
-
-```sh
-make docker-up
-# or: docker compose up --build -d
-```
-
-Run **both Core and Kokoro** in Docker:
-
-```sh
-KOKORO_GRPC_ADDR=kokoro:50051 docker compose -f docker-compose.yml -f docker-compose.kokoro.yml up --build -d
-docker compose -f docker-compose.yml -f docker-compose.kokoro.yml logs -f kokoro core
-```
+To run both independently, run `make kokoro-up` then `make docker-up`.
+Core in Docker connects to `kokoro:50051`. Set `DOCKER_KOKORO_GRPC_ADDR`
+to override this address or leave it explicitly empty to disable gRPC.
+For Core running on the host, use `make kokoro-up` and then
+`KOKORO_GRPC_ADDR=127.0.0.1:50051 make run`.
 
 Test it once `kokoro` logs `listening on :50051`:
 

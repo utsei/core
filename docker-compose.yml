@@ -1,11 +1,20 @@
+name: core
+
 services:
   core:
+    container_name: core
     build: .
     ports:
       - "${PORT:-8080}:8080"
     env_file:
       - .env
     environment:
+      PORT: "8080"
       TTS_PROVIDER: ${TTS_PROVIDER:-auto}
-      KOKORO_GRPC_ADDR: ${KOKORO_GRPC_ADDR:-}
+      KOKORO_GRPC_ADDR: ${DOCKER_KOKORO_GRPC_ADDR-kokoro:50051}
     restart: unless-stopped
+
+networks:
+  default:
+    name: utsei
+    external: true
