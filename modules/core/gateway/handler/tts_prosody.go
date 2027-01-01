@@ -44,26 +44,26 @@ var emotionProsodyPresets = map[string]emotionProsody{
 }
 
 var emotionKeywords = map[string][]string{
-	"scared": {"afraid", "scared", "frightened", "terrified", "fear", "scary", "nervous", "takut", "seram", "ngeri", "ketakutan", "cemas", "panik"},
-	"sad": {"sedih", "maaf", "kecewa", "menangis", "nangis",
+	"scared": {"afraid", "scared", "frightened", "terrified", "fear", "scary", "nervous"},
+	"sad": {
 		"sad", "sorry", "apologize", "apologies", "unfortunately", "miss", "missed",
 		"lonely", "hurt", "hurts", "heartbroken", "cry", "crying", "sigh", "tired",
 		"exhausted", "regret", "loss", "lost", "pain", "grief", "depressed", "hopeless",
 	},
-	"happy": {"senang", "seneng", "bahagia", "gembira", "asyik", "hore", "yeay", "lega", "yayyy",
+	"happy": {
 		"happy", "glad", "joy", "yay", "awesome", "great", "amazing", "wonderful",
 		"fantastic", "love", "lovely", "excited", "exciting", "congrats", "congratulations",
 		"thanks", "thank", "smile", "smiling", "laugh", "haha", "hehe", "brilliant",
 	},
-	"angry": {"marah", "kesal", "sebal",
+	"angry": {
 		"angry", "mad", "furious", "annoyed", "annoying", "frustrated", "hate",
 		"ridiculous", "unacceptable", "stop", "enough", "terrible", "awful", "worst",
 	},
-	"surprised": {"kaget", "terkejut",
+	"surprised": {
 		"whoa", "wow", "omg", "really", "seriously", "unbelievable", "shocked",
 		"surprised", "surprise", "no way", "wait", "what",
 	},
-	"relaxed": {"santai", "tenang",
+	"relaxed": {
 		"calm", "relax", "relaxed", "peaceful", "easy", "gentle", "quiet", "softly",
 		"breathe", "sleep", "goodnight", "rest", "chill", "slowly",
 	},
@@ -199,14 +199,14 @@ func splitTTSSegments(text string, maxSegments int) []string {
 }
 
 var moodCue = regexp.MustCompile(`(?i)\[(scared|happy|sad|angry|surprised|relaxed|neutral)\]`)
-var clauseBreak = regexp.MustCompile(`(?i)[,;:…—]+\s*|\s+(?:but|tapi|namun)\s+`)
+var clauseBreak = regexp.MustCompile(`(?i)[,;:…—]+\s*|\s+but\s+`)
 
 // A cue applies until the next cue or the end of the sentence.
 // Split unmarked clauses only when both sides carry different moods.
 func buildSegmentRequests(req ttsRequest, maxSegments int) []ttsRequest {
 	var out []ttsRequest
 	fallback := strings.ToLower(strings.TrimSpace(req.Emotion))
-	if fallback == "fear" || fallback == "afraid" || fallback == "takut" {
+	if fallback == "fear" || fallback == "afraid" {
 		fallback = "scared"
 	}
 	emit := func(text, cue string) {

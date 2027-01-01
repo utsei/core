@@ -480,7 +480,7 @@ func TestTTSSegmentedHandler(t *testing.T) {
 }
 
 func TestMoodChanges(t *testing.T) {
-	for _, text := range []string{"Aku takut. Sekarang aku senang!", "Aku takut, tapi aku senang kamu datang!", "I'm scared but I'm happy you're here.", "[scared] Who is there? [happy] Oh, it's you!", "[scared] Wait, [happy] it's you!"} {
+	for _, text := range []string{"I am scared. Now I am happy!", "I am scared, but I am happy you came!", "I'm scared but I'm happy you're here.", "[scared] Who is there? [happy] Oh, it's you!", "[scared] Wait, [happy] it's you!"} {
 		parts := buildSegmentRequests(ttsRequest{Text: text}, 12)
 		if len(parts) != 2 || parts[0].Emotion != "scared" || parts[1].Emotion != "happy" || strings.Contains(parts[0].Text+parts[1].Text, "[") {
 			t.Fatalf("%s: %+v", text, parts)

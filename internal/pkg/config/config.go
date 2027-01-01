@@ -23,12 +23,6 @@ type Config struct {
 	KokoroLib          string
 	KokoroVoiceDir     string
 	KokoroVocab        string
-	STTProvider        string
-	WhisperServerURL   string
-	WhisperBin         string
-	WhisperModel       string
-	WhisperLang        string
-	WhisperPrompt      string
 }
 
 func Load() Config {
@@ -50,12 +44,6 @@ func Load() Config {
 		KokoroLib:          getenv("KOKORO_LIB", ""),
 		KokoroVoiceDir:     getenv("KOKORO_VOICE_DIR", ""),
 		KokoroVocab:        getenv("KOKORO_VOCAB", ""),
-		STTProvider:        getenv("STT_PROVIDER", "auto"),
-		WhisperServerURL:   getenv("WHISPER_SERVER_URL", ""),
-		WhisperBin:         getenv("WHISPER_BIN", ""),
-		WhisperModel:       getenv("WHISPER_MODEL", ""),
-		WhisperLang:        getenv("WHISPER_LANG", "auto"),
-		WhisperPrompt:      getenv("WHISPER_PROMPT", ""),
 	}
 }
 
