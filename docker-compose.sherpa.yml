@@ -1,0 +1,20 @@
+name: sherpa
+
+services:
+  sherpa:
+    container_name: sherpa
+    build:
+      context: ./docker/sherpa
+      args:
+        SHERPA_MODEL_NAME: ${SHERPA_MODEL_NAME:-sherpa-onnx-zipformer-gigaspeech-2023-12-12}
+    ports:
+      - "127.0.0.1:8178:8178"
+    environment:
+      SHERPA_LANGUAGE: ${SHERPA_LANG:-en}
+      SHERPA_THREADS: ${SHERPA_THREADS:-2}
+    restart: unless-stopped
+
+networks:
+  default:
+    name: utsei
+    external: true

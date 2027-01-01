@@ -12,6 +12,13 @@ services:
       PORT: "8080"
       TTS_PROVIDER: ${TTS_PROVIDER:-auto}
       KOKORO_GRPC_ADDR: ${DOCKER_KOKORO_GRPC_ADDR-kokoro:50051}
+      STT_PROVIDER: ${STT_PROVIDER:-sherpa}
+      SHERPA_SERVER_URL: ${DOCKER_SHERPA_SERVER_URL-http://sherpa:8178}
+      AI_ENDPOINT: ${AI_ENDPOINT:-}
+      AI_WORKER_KEY: ${AI_WORKER_KEY:-}
+      AI_MODEL: ${AI_MODEL:-@cf/meta/llama-3.2-11b-vision-instruct}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-120}
+      AI_SYSTEM_PROMPT: ${AI_SYSTEM_PROMPT:-}
     restart: unless-stopped
 
 networks:

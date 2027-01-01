@@ -1,8 +1,10 @@
 package config
 
 import (
+	"bufio"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -23,9 +25,18 @@ type Config struct {
 	KokoroLib          string
 	KokoroVoiceDir     string
 	KokoroVocab        string
+	STTProvider        string
+	SherpaServerURL    string
+	SherpaLang         string
+	AIModel            string
+	AITimeoutSeconds   int
+	AIEndpoint         string
+	AIWorkerKey        string
+	AISystemPrompt     string
 }
 
 func Load() Config {
+	loadDotEnv(".env")
 	return Config{
 		Port:               getenv("PORT", getenv("RELAY_ADDR", "8080")),
 		APIVersion:         getenv("API_VERSION", "v1"),
@@ -44,6 +55,14 @@ func Load() Config {
 		KokoroLib:          getenv("KOKORO_LIB", ""),
 		KokoroVoiceDir:     getenv("KOKORO_VOICE_DIR", ""),
 		KokoroVocab:        getenv("KOKORO_VOCAB", ""),
+		STTProvider:        getenv("STT_PROVIDER", "sherpa"),
+		SherpaServerURL:    getenv("SHERPA_SERVER_URL", ""),
+		SherpaLang:         getenv("SHERPA_LANG", "en"),
+		AIModel:            getenv("AI_MODEL", "@cf/meta/llama-3.2-11b-vision-instruct"),
+		AITimeoutSeconds:   getenvInt("AI_TIMEOUT_SECONDS", 120),
+		AIEndpoint:         getenv("AI_ENDPOINT", ""),
+		AIWorkerKey:        getenv("AI_WORKER_KEY", ""),
+		AISystemPrompt:     getenv("AI_SYSTEM_PROMPT", ""),
 	}
 }
 
@@ -59,6 +78,18 @@ func getenv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func getenvInt(key string, fallback int) int {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func getenvBool(key string, fallback bool) bool {
@@ -83,4 +114,37 @@ func getenvFloat(key string, fallback float64) float64 {
 		return fallback
 	}
 	return parsed
+}
+
+func loadDotEnv(path string) {
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if _, exists := os.LookupEnv(key); exists {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
+			value = value[1 : len(value)-1]
+		}
+		_ = os.Setenv(key, value)
+	}
 }

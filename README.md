@@ -10,7 +10,9 @@ Dockerfile
 docker-compose.yml
 internal/
   app/                            App lifecycle and Module interface
-  pkg/                            Shared packages (config, hub, server)
+  pkg/                            Shared packages (ai, config, hub, server)
+worker/
+  cloudflared-llama.js            Optional Cloudflare Worker proxy for Workers AI (chat)
 modules/core/
   health/                         Health check module (GET /healthz)
   gateway/                        REST and WebSocket gateway module
@@ -19,7 +21,7 @@ modules/core/
     dto/request/                  Request payloads
     dto/response/                 Response payloads
     errs/                         Domain errors
-    handler/                      REST and WebSocket handlers
+    handler/                      REST, WebSocket, TTS, STT, and AI chat handlers
     module.go                     Module wiring
 ```
 
@@ -29,6 +31,8 @@ REST Control API (/api/v1)
   GET  /healthz                   Health check
   GET  /api/v1/status             Active WebSocket clients and last event
   POST /api/v1/tts                Synthesize dialogue as MP3/WAV with Kokoro or Edge TTS
+  POST /api/v1/stt                Transcribe audio to text with Sherpa-ONNX (Zipformer)
+  POST /api/v1/chat               Chat with Cloudflare Workers AI (optionally broadcast speak to Body)
   POST /api/v1/commands           Broadcast expression, motion, pose, animation, look_at, or speak
 
 WebSocket Realtime API
@@ -239,3 +243,78 @@ The Docker image includes the CLI. Speech text is sent to Edge's online
 service, so Core needs internet access. If Edge fails on a full reply, Core
 tries individual sentences with the same voice. Body plays recovered audio
 and falls back to silent lip-sync when no audio is returned.
+
+## Speech-to-text (Sherpa-ONNX Zipformer)
+
+Core exposes `POST /api/v1/stt` and integrates with
+[k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) using a lightweight
+Zipformer ONNX transducer sidecar (`int8` quantized) while keeping Core itself
+`CGO_ENABLED=0`.
+
+### Docker Compose sidecar
+
+Builds the `sherpa` sidecar with `sherpa-onnx`, `ffmpeg`, and
+`sherpa-onnx-zipformer-gigaspeech-2023-12-12`:
+
+```sh
+make sherpa-up
+```
+
+Then run Core locally (`SHERPA_SERVER_URL=http://127.0.0.1:8178 make run`) or
+in Docker (`make docker-up`, which connects to `http://sherpa:8178` on the
+shared `utsei` network).
+
+Test transcription with `curl`:
+
+```sh
+# Multipart upload (WAV, MP3, OGG, WebM, M4A, FLAC)
+curl -s -X POST http://127.0.0.1:8080/api/v1/stt \
+  -F "file=@sample.wav"
+
+# Or raw audio body
+curl -s -X POST http://127.0.0.1:8080/api/v1/stt \
+  -H "Content-Type: audio/wav" \
+  --data-binary @sample.wav
+```
+
+### STT Environment Variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `STT_PROVIDER` | `sherpa` | Speech-to-text provider (`sherpa`) |
+| `SHERPA_SERVER_URL` | `""` | Base URL for the Sherpa-ONNX HTTP sidecar (e.g. `http://127.0.0.1:8178`; Compose sets `http://sherpa:8178` automatically) |
+| `SHERPA_MODEL_NAME` | `sherpa-onnx-zipformer-gigaspeech-2023-12-12` | Pretrained Zipformer model archive from `k2-fsa/sherpa-onnx` `asr-models` releases |
+| `SHERPA_LANG` | `en` | Language label reported for transcriptions |
+| `SHERPA_THREADS` | `2` | CPU threads for the `sherpa` sidecar container |
+
+## Cloudflare Workers AI (`POST /api/v1/chat`)
+
+Core includes a built-in Cloudflare Worker AI client (`internal/pkg/ai`) backed by [`worker/cloudflared-llama.js`](worker/cloudflared-llama.js).
+
+Deploy [`worker/cloudflared-llama.js`](worker/cloudflared-llama.js) with an `AI` binding and secret `AI_WORKER_KEY`, then set `AI_ENDPOINT` and `AI_WORKER_KEY`:
+
+```sh
+AI_ENDPOINT=https://your-worker.workers.dev \
+AI_WORKER_KEY=your-worker-secret \
+make run
+```
+
+### Example Request
+
+```sh
+curl -s -X POST http://127.0.0.1:8080/api/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{"message":"Hello Utsei!","speak":true}'
+```
+
+When `"speak": true` is passed, Core also broadcasts a `speak` event containing the AI reply to all connected `utsei/body` WebSocket stages.
+
+### AI Environment Variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `AI_ENDPOINT` | `""` | Cloudflare Worker URL for `POST /api/v1/chat` |
+| `AI_WORKER_KEY` | `""` | Shared secret sent in `x-token` header |
+| `AI_MODEL` | `@cf/meta/llama-3.2-11b-vision-instruct` | Default LLM model passed to the Worker |
+| `AI_TIMEOUT_SECONDS` | `120` | Request timeout in seconds |
+| `AI_SYSTEM_PROMPT` | built-in Utsei prompt | Optional default system prompt for `POST /api/v1/chat` |

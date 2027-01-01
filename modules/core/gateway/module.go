@@ -1,8 +1,12 @@
 package gateway
 
 import (
+	"errors"
+	"log"
 	"net/http"
+	"time"
 
+	"github.com/utsei/core/internal/pkg/ai"
 	"github.com/utsei/core/internal/pkg/config"
 	"github.com/utsei/core/internal/pkg/hub"
 	"github.com/utsei/core/modules/core/gateway/domain/service"
@@ -13,6 +17,8 @@ type Module struct {
 	rest *handler.RESTHandler
 	ws   *handler.WSHandler
 	tts  http.Handler
+	stt  http.Handler
+	chat http.Handler
 }
 
 func NewModule() *Module {
@@ -43,6 +49,34 @@ func (m *Module) Initialize(cfg config.Config, eventHub *hub.Hub) error {
 		KokoroVoiceDir:     cfg.KokoroVoiceDir,
 		KokoroVocab:        cfg.KokoroVocab,
 	})
+	m.stt = handler.NewSTTHandlerWithConfig(handler.STTConfig{
+		Provider:        cfg.STTProvider,
+		SherpaServerURL: cfg.SherpaServerURL,
+		Language:        cfg.SherpaLang,
+	})
+
+	var completer handler.AICompleter
+	aiClient, err := ai.NewClientFromConfig(ai.ClientConfig{
+		Endpoint:       cfg.AIEndpoint,
+		WorkerKey:      cfg.AIWorkerKey,
+		Model:          cfg.AIModel,
+		TimeoutSeconds: cfg.AITimeoutSeconds,
+	})
+	if err != nil {
+		if !errors.Is(err, ai.ErrNotConfigured) {
+			return err
+		}
+		log.Printf("utsei/core: Cloudflare AI disabled (%v)", err)
+	} else {
+		completer = aiClient
+	}
+
+	m.chat = handler.NewChatHandlerWithConfig(handler.ChatConfig{
+		Completer:    completer,
+		SystemPrompt: cfg.AISystemPrompt,
+		Timeout:      time.Duration(cfg.AITimeoutSeconds) * time.Second,
+		Gateway:      svc,
+	})
 	return nil
 }
 
@@ -50,4 +84,6 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux, apiPrefix string) {
 	m.rest.RegisterRoutes(mux, apiPrefix)
 	m.ws.RegisterRoutes(mux)
 	mux.Handle("POST "+apiPrefix+"/tts", m.tts)
+	mux.Handle("POST "+apiPrefix+"/stt", m.stt)
+	mux.Handle("POST "+apiPrefix+"/chat", m.chat)
 }
