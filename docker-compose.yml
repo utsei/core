@@ -12,6 +12,8 @@ services:
       PORT: "8080"
       TTS_PROVIDER: ${TTS_PROVIDER:-auto}
       KOKORO_GRPC_ADDR: ${DOCKER_KOKORO_GRPC_ADDR-kokoro:50051}
+      STT_PROVIDER: ${STT_PROVIDER:-auto}
+      WHISPER_SERVER_URL: ${DOCKER_WHISPER_SERVER_URL-http://whisper:8178}
     restart: unless-stopped
 
 networks:

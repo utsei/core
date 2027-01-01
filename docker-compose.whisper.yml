@@ -1,0 +1,20 @@
+name: whisper
+
+services:
+  whisper:
+    container_name: whisper
+    build:
+      context: ./docker/whisper
+      args:
+        WHISPER_MODEL_FILE: ${WHISPER_MODEL_FILE:-ggml-small-q5_1.bin}
+    ports:
+      - "127.0.0.1:8178:8178"
+    environment:
+      WHISPER_LANGUAGE: ${WHISPER_LANG:-auto}
+      WHISPER_THREADS: ${WHISPER_THREADS:-4}
+    restart: unless-stopped
+
+networks:
+  default:
+    name: utsei
+    external: true

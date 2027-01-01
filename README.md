@@ -28,7 +28,8 @@ Two APIs:
 REST Control API (/api/v1)
   GET  /healthz                   Health check
   GET  /api/v1/status             Active WebSocket clients and last event
-  POST /api/v1/tts                Synthesize dialogue as MP3 with Edge TTS
+  POST /api/v1/tts                Synthesize dialogue as MP3/WAV with Kokoro or Edge TTS
+  POST /api/v1/stt                Transcribe audio to text with whisper.cpp
   POST /api/v1/commands           Broadcast expression, motion, pose, animation, look_at, or speak
 
 WebSocket Realtime API
@@ -239,3 +240,67 @@ The Docker image includes the CLI. Speech text is sent to Edge's online
 service, so Core needs internet access. If Edge fails on a full reply, Core
 tries individual sentences with the same voice. Body plays recovered audio
 and falls back to silent lip-sync when no audio is returned.
+
+## Speech-to-text (`whisper.cpp`)
+
+Core exposes `POST /api/v1/stt` and integrates with
+[ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp) while keeping
+Core itself `CGO_ENABLED=0`.
+
+### Option 1: Docker Compose sidecar (recommended)
+
+Builds `whisper-server` (`v1.9.6`) with `ffmpeg` (`--convert`) and downloads
+`ggml-small-q5_1.bin` (multilingual, supports Indonesian + English):
+
+```sh
+make whisper-up
+```
+
+Then run Core locally (`WHISPER_SERVER_URL=http://127.0.0.1:8178 make run`) or
+in Docker (`make docker-up`, which connects to `http://whisper:8178` on the
+shared `utsei` network).
+
+Test transcription with `curl`:
+
+```sh
+# Multipart upload (WAV, MP3, OGG, WebM, M4A, FLAC)
+curl -s -X POST http://127.0.0.1:8080/api/v1/stt \
+  -F "file=@sample.wav" \
+  -F "language=auto"
+
+# Or raw audio body
+curl -s -X POST "http://127.0.0.1:8080/api/v1/stt?language=id" \
+  -H "Content-Type: audio/wav" \
+  --data-binary @sample.wav
+```
+
+### Option 2: Native `whisper-server` or `whisper-cli`
+
+Point Core at a locally built `whisper-server`:
+
+```sh
+WHISPER_SERVER_URL=http://127.0.0.1:8178 make run
+```
+
+Or use `whisper-cli` directly without a running server:
+
+```sh
+WHISPER_BIN=/path/to/whisper-cli \
+WHISPER_MODEL=/path/to/ggml-small-q5_1.bin \
+WHISPER_LANG=auto \
+make run
+```
+
+### STT Environment Variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `STT_PROVIDER` | `auto` | `auto` / `whisper` uses `WHISPER_SERVER_URL` (falling back to `WHISPER_BIN` if configured), `whisper-server` or `whisper-cli` forces one |
+| `WHISPER_SERVER_URL` | `""` | Base URL of `whisper-server` (e.g. `http://127.0.0.1:8178`, or `http://whisper:8178` in Compose) |
+| `DOCKER_WHISPER_SERVER_URL` | `http://whisper:8178` | Used by Core inside `docker-compose.yml` |
+| `WHISPER_MODEL_FILE` | `ggml-small-q5_1.bin` | GGML model downloaded by `docker/whisper/Dockerfile` |
+| `WHISPER_LANG` | `auto` | Spoken language code (`auto`, `id`, `en`, etc.) |
+| `WHISPER_PROMPT` | `""` | Optional initial prompt for vocabulary bias |
+| `WHISPER_THREADS` | `4` | CPU threads for the `whisper-server` container |
+| `WHISPER_BIN` | `""` | Path to local `whisper-cli` binary |
+| `WHISPER_MODEL` | `""` | CLI mode: path to GGML `.bin` model |

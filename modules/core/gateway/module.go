@@ -13,6 +13,7 @@ type Module struct {
 	rest *handler.RESTHandler
 	ws   *handler.WSHandler
 	tts  http.Handler
+	stt  http.Handler
 }
 
 func NewModule() *Module {
@@ -43,6 +44,14 @@ func (m *Module) Initialize(cfg config.Config, eventHub *hub.Hub) error {
 		KokoroVoiceDir:     cfg.KokoroVoiceDir,
 		KokoroVocab:        cfg.KokoroVocab,
 	})
+	m.stt = handler.NewSTTHandlerWithConfig(handler.STTConfig{
+		Provider:         cfg.STTProvider,
+		WhisperServerURL: cfg.WhisperServerURL,
+		WhisperBin:       cfg.WhisperBin,
+		WhisperModel:     cfg.WhisperModel,
+		WhisperLang:      cfg.WhisperLang,
+		WhisperPrompt:    cfg.WhisperPrompt,
+	})
 	return nil
 }
 
@@ -50,4 +59,5 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux, apiPrefix string) {
 	m.rest.RegisterRoutes(mux, apiPrefix)
 	m.ws.RegisterRoutes(mux)
 	mux.Handle("POST "+apiPrefix+"/tts", m.tts)
+	mux.Handle("POST "+apiPrefix+"/stt", m.stt)
 }
