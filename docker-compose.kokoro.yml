@@ -5,6 +5,7 @@ services:
     container_name: kokoro
     build:
       context: ./docker/kokoro
+    cpus: "${KOKORO_CPUS:-2.0}"
     ports:
       - "127.0.0.1:50051:50051"
     restart: unless-stopped

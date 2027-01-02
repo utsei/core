@@ -10,9 +10,9 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/chasedputnam/go-kokoro-tts/pkg/api"
@@ -32,7 +32,7 @@ type ttsServer struct {
 	pipeline *api.Pipeline
 	chunker  *text.Chunker
 	voices   *voice.BinaryVoiceLoader
-	cacheMu  sync.Mutex
+	slot     chan struct{}
 	cache    map[string]api.VoiceProfile
 }
 
@@ -42,12 +42,9 @@ func (s *ttsServer) loadVoice(spec string) (api.VoiceProfile, error) {
 		spec = "bf_emma"
 	}
 
-	s.cacheMu.Lock()
 	if p, ok := s.cache[spec]; ok {
-		s.cacheMu.Unlock()
 		return p, nil
 	}
-	s.cacheMu.Unlock()
 
 	var profiles []api.VoiceProfile
 	var weights []float32
@@ -91,13 +88,14 @@ func (s *ttsServer) loadVoice(spec string) (api.VoiceProfile, error) {
 		}
 	}
 
-	s.cacheMu.Lock()
+	if len(s.cache) >= 16 {
+		clear(s.cache)
+	}
 	s.cache[spec] = resolved
-	s.cacheMu.Unlock()
 	return resolved, nil
 }
 
-func (s *ttsServer) Synthesize(_ context.Context, req *tts.SynthesizeRequest) (*tts.SynthesizeResponse, error) {
+func (s *ttsServer) Synthesize(ctx context.Context, req *tts.SynthesizeRequest) (*tts.SynthesizeResponse, error) {
 	input := strings.TrimSpace(req.GetText())
 	if input == "" {
 		return nil, status.Error(codes.InvalidArgument, "text is required")
@@ -115,6 +113,14 @@ func (s *ttsServer) Synthesize(_ context.Context, req *tts.SynthesizeRequest) (*
 		speed = 2.0
 	}
 
+	// One active inference owns the pipeline and voice cache.
+	select {
+	case s.slot <- struct{}{}:
+		defer func() { <-s.slot }()
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
+
 	profile, err := s.loadVoice(req.GetVoiceName())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "load voice: %v", err)
@@ -122,8 +128,11 @@ func (s *ttsServer) Synthesize(_ context.Context, req *tts.SynthesizeRequest) (*
 
 	chunks := s.chunker.Chunk(input)
 	pauseSamples := (kokoroSampleRate * 180) / 1000
-	var allSamples []float32
+	var pcm []byte
 	for i, chunk := range chunks {
+		if err := ctx.Err(); err != nil {
+			return nil, status.FromContextError(err).Err()
+		}
 		samples, err := s.pipeline.Synthesize(chunk, lang, profile, speed)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "synthesize: %v", err)
@@ -131,20 +140,23 @@ func (s *ttsServer) Synthesize(_ context.Context, req *tts.SynthesizeRequest) (*
 		if len(samples) == 0 {
 			continue
 		}
-		applyChunkFade(samples, (kokoroSampleRate*10)/1000)
-		if i > 0 && len(allSamples) > 0 {
-			allSamples = append(allSamples, make([]float32, pauseSamples)...)
+		extra := len(samples) * 4
+		if len(pcm) > 0 {
+			extra += pauseSamples * 4
 		}
-		allSamples = append(allSamples, samples...)
+		pcm = slices.Grow(pcm, extra)
+		applyChunkFade(samples, (kokoroSampleRate*10)/1000)
+		if i > 0 && len(pcm) > 0 {
+			pcm = append(pcm, make([]byte, pauseSamples*4)...)
+		}
+		for _, sample := range samples {
+			pcm = binary.LittleEndian.AppendUint32(pcm, math.Float32bits(sample))
+		}
 	}
-	if len(allSamples) == 0 {
+	if len(pcm) == 0 {
 		return nil, status.Error(codes.Internal, "no audio generated")
 	}
 
-	pcm := make([]byte, len(allSamples)*4)
-	for i, sample := range allSamples {
-		binary.LittleEndian.PutUint32(pcm[i*4:i*4+4], math.Float32bits(sample))
-	}
 	return &tts.SynthesizeResponse{
 		AudioPcm:   pcm,
 		SampleRate: kokoroSampleRate,
@@ -213,6 +225,7 @@ func main() {
 		pipeline: pipeline,
 		chunker:  text.NewChunker(300),
 		voices:   voice.NewBinaryVoiceLoader(voiceDir),
+		slot:     make(chan struct{}, 1),
 		cache:    make(map[string]api.VoiceProfile),
 	})
 

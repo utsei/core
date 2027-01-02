@@ -170,13 +170,12 @@ func filenameForAudioMediaType(mediaType string) string {
 func transcribeWithSherpa(ctx context.Context, client *http.Client, serverURL string, audio []byte, filename, lang string) (sttResult, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	part, err := mw.CreateFormFile("file", filename)
+	_, err := mw.CreateFormFile("file", filename)
 	if err != nil {
 		return sttResult{}, fmt.Errorf("encode multipart audio: %w", err)
 	}
-	if _, err := part.Write(audio); err != nil {
-		return sttResult{}, fmt.Errorf("write multipart audio: %w", err)
-	}
+	// Store only the multipart envelope. Sherpa requires a known Content-Length.
+	headerLen := body.Len()
 	if lang != "" {
 		_ = mw.WriteField("language", lang)
 	}
@@ -184,10 +183,13 @@ func transcribeWithSherpa(ctx context.Context, client *http.Client, serverURL st
 		return sttResult{}, fmt.Errorf("finalize multipart audio: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/inference", &body)
+	envelope := body.Bytes()
+	payload := io.MultiReader(bytes.NewReader(envelope[:headerLen]), bytes.NewReader(audio), bytes.NewReader(envelope[headerLen:]))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/inference", payload)
 	if err != nil {
 		return sttResult{}, fmt.Errorf("build sherpa request: %w", err)
 	}
+	req.ContentLength = int64(len(envelope) + len(audio))
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
 

@@ -26,7 +26,7 @@ ARG SHERPA_MODEL_NAME=sherpa-onnx-zipformer-gigaspeech-2023-12-12
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir sherpa-onnx \
+    && pip install --no-cache-dir sherpa-onnx numpy \
     && useradd --system --home /nonexistent --shell /usr/sbin/nologin sherpa
 
 COPY --from=models /models /models

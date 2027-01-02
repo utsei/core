@@ -215,6 +215,7 @@ make run
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `TTS_PROVIDER` | `auto` | `auto` uses `go-kokoro-tts` when `KOKORO_GRPC_ADDR` or `KOKORO_BIN` is set (falling back to Edge if unreachable), `kokoro` requires it, `edge` forces Edge |
+| `KOKORO_CPUS` | `2.0` | Compose CPU quota for this sidecar in logical CPUs. Lower it to reduce peak load at the cost of slower responses. |
 | `KOKORO_GRPC_ADDR` | `""` | Address of `tts-server` (e.g. `127.0.0.1:50051`, or `kokoro:50051` in Compose) |
 | `KOKORO_BIN` | `""` | Path to `kokoro` CLI binary (used if `KOKORO_GRPC_ADDR` is empty) |
 | `KOKORO_VOICE` | `bf_emma` | Voice profile or blend string (e.g. `af_sarah:60,am_adam:40`) |
@@ -285,6 +286,7 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/stt \
 | `SHERPA_SERVER_URL` | `""` | Base URL for the Sherpa-ONNX HTTP sidecar (e.g. `http://127.0.0.1:8178`; Compose sets `http://sherpa:8178` automatically) |
 | `SHERPA_MODEL_NAME` | `sherpa-onnx-zipformer-gigaspeech-2023-12-12` | Pretrained Zipformer model archive from `k2-fsa/sherpa-onnx` `asr-models` releases |
 | `SHERPA_LANG` | `en` | Language label reported for transcriptions |
+| `SHERPA_CPUS` | `2.0` | Compose CPU quota for this sidecar in logical CPUs. Lower it to reduce peak load at the cost of slower responses. |
 | `SHERPA_THREADS` | `2` | CPU threads for the `sherpa` sidecar container |
 
 ## Cloudflare Workers AI (`POST /api/v1/chat`)

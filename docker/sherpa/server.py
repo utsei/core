@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Lightweight HTTP server for Sherpa-ONNX Zipformer speech-to-text."""
 
-from array import array
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 import glob
@@ -12,6 +11,7 @@ import subprocess
 import sys
 import threading
 
+import numpy as np
 import sherpa_onnx
 
 SAMPLE_RATE = 16000
@@ -85,6 +85,9 @@ def decode_to_pcm16(audio_bytes: bytes) -> bytes:
             "-hide_banner",
             "-loglevel",
             "error",
+            "-threads", "1",
+            "-filter_threads", "1",
+            "-vn",
             "-i",
             "pipe:0",
             "-af",
@@ -154,10 +157,18 @@ def main() -> None:
                 self._send_json(413, {"error": "audio payload exceeds maximum size"})
                 return
 
+            # Serialize decoding too, so queued uploads cannot each launch FFmpeg
+            # and hold a complete waveform while the recognizer is busy.
+            with decode_lock:
+                self.transcribe(content_length)
+
+        def transcribe(self, content_length: int) -> None:
+            self.connection.settimeout(30)
             raw_body = self.rfile.read(content_length)
             content_type = self.headers.get("Content-Type", "")
             try:
                 audio_bytes = extract_audio_bytes(content_type, raw_body)
+                del raw_body
                 if not audio_bytes:
                     self._send_json(400, {"error": "audio payload is empty"})
                     return
@@ -169,22 +180,19 @@ def main() -> None:
                 self._send_json(400, {"error": f"audio decode failed: {exc}"})
                 return
 
-            samples_i16 = array("h")
-            samples_i16.frombytes(pcm_bytes)
-            if sys.byteorder != "little":
-                samples_i16.byteswap()
-            samples = [s / 32768.0 for s in samples_i16]
+            samples = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32)
+            samples *= 1.0 / 32768.0
+            del pcm_bytes, audio_bytes
             duration = round(len(samples) / float(SAMPLE_RATE), 3)
 
-            if not samples:
+            if samples.size == 0:
                 self._send_json(200, {"text": "", "language": language, "duration": 0.0})
                 return
 
-            with decode_lock:
-                stream = recognizer.create_stream()
-                stream.accept_waveform(SAMPLE_RATE, samples)
-                recognizer.decode_stream(stream)
-                text = " ".join(stream.result.text.strip().split())
+            stream = recognizer.create_stream()
+            stream.accept_waveform(SAMPLE_RATE, samples)
+            recognizer.decode_stream(stream)
+            text = " ".join(stream.result.text.strip().split())
 
             self._send_json(
                 200,

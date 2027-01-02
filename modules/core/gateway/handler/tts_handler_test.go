@@ -496,3 +496,31 @@ func TestMoodChanges(t *testing.T) {
 		t.Fatal(parts)
 	}
 }
+
+func BenchmarkKokoroWAV(b *testing.B) {
+	pcm := make([]byte, 24000*10*4)
+	for i := 0; i < len(pcm); i += 4 {
+		binary.LittleEndian.PutUint32(pcm[i:], math.Float32bits(float32(i%100)/200))
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		float32PCMToWAV(pcm, 24000)
+	}
+}
+
+func TestKokoroWAVNormalizationAndFade(t *testing.T) {
+	const n = 1000
+	pcm := make([]byte, n*4)
+	for i := 0; i < n; i++ {
+		binary.LittleEndian.PutUint32(pcm[i*4:], math.Float32bits(0.5))
+	}
+	binary.LittleEndian.PutUint32(pcm[400:], math.Float32bits(float32(math.Inf(1))))
+	binary.LittleEndian.PutUint32(pcm[404:], math.Float32bits(float32(math.NaN())))
+	wav := float32PCMToWAV(pcm, 24000)
+	for i, want := range map[int]int16{0: 0, 96: 14745, 100: 0, 101: 0, 500: 29490, 903: 14745, 999: 0} {
+		if got := int16(binary.LittleEndian.Uint16(wav[44+i*2:])); got != want {
+			t.Errorf("sample %d = %d, want %d", i, got, want)
+		}
+	}
+}
