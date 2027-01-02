@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -9,16 +10,18 @@ import (
 	"github.com/utsei/core/internal/pkg/ai"
 	"github.com/utsei/core/internal/pkg/config"
 	"github.com/utsei/core/internal/pkg/hub"
+	"github.com/utsei/core/internal/pkg/memory"
 	"github.com/utsei/core/modules/core/gateway/domain/service"
 	"github.com/utsei/core/modules/core/gateway/handler"
 )
 
 type Module struct {
-	rest *handler.RESTHandler
-	ws   *handler.WSHandler
-	tts  http.Handler
-	stt  http.Handler
-	chat http.Handler
+	rest   *handler.RESTHandler
+	ws     *handler.WSHandler
+	tts    http.Handler
+	stt    http.Handler
+	chat   http.Handler
+	memory http.Handler
 }
 
 func NewModule() *Module {
@@ -71,8 +74,17 @@ func (m *Module) Initialize(cfg config.Config, eventHub *hub.Hub) error {
 		completer = aiClient
 	}
 
+	var store *memory.Store
+	if cfg.MemoryEnabled {
+		store, err = memory.Open(cfg.MemoryFile)
+		if err != nil {
+			return fmt.Errorf("open local memory: %w", err)
+		}
+	}
+	m.memory = handler.NewMemoryHandler(store)
 	m.chat = handler.NewChatHandlerWithConfig(handler.ChatConfig{
 		Completer:    completer,
+		Memory:       store,
 		SystemPrompt: cfg.AISystemPrompt,
 		Timeout:      time.Duration(cfg.AITimeoutSeconds) * time.Second,
 		Gateway:      svc,
@@ -86,4 +98,5 @@ func (m *Module) RegisterRoutes(mux *http.ServeMux, apiPrefix string) {
 	mux.Handle("POST "+apiPrefix+"/tts", m.tts)
 	mux.Handle("POST "+apiPrefix+"/stt", m.stt)
 	mux.Handle("POST "+apiPrefix+"/chat", m.chat)
+	mux.Handle("POST "+apiPrefix+"/memory", m.memory)
 }

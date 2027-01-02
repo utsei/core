@@ -33,6 +33,8 @@ type Config struct {
 	AIEndpoint         string
 	AIWorkerKey        string
 	AISystemPrompt     string
+	MemoryEnabled      bool
+	MemoryFile         string
 }
 
 func Load() Config {
@@ -62,6 +64,8 @@ func Load() Config {
 		AITimeoutSeconds:   getenvInt("AI_TIMEOUT_SECONDS", 120),
 		AIEndpoint:         getenv("AI_ENDPOINT", ""),
 		AIWorkerKey:        getenv("AI_WORKER_KEY", ""),
+		MemoryEnabled:      getenvBool("MEMORY_ENABLED", false),
+		MemoryFile:         getenv("MEMORY_FILE", "data/memory.json"),
 		AISystemPrompt:     getenv("AI_SYSTEM_PROMPT", ""),
 	}
 }

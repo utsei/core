@@ -4,3 +4,5 @@ bin/
 docker/
 relay
 *.log
+
+data/

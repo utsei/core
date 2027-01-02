@@ -320,3 +320,23 @@ When `"speak": true` is passed, Core also broadcasts a `speak` event containing 
 | `AI_MODEL` | `@cf/meta/llama-3.2-11b-vision-instruct` | Default LLM model passed to the Worker |
 | `AI_TIMEOUT_SECONDS` | `120` | Request timeout in seconds |
 | `AI_SYSTEM_PROMPT` | built-in Utsei prompt | Optional default system prompt for `POST /api/v1/chat` |
+
+## Personal memory
+
+Set `MEMORY_ENABLED=true` in Core's `.env` to enable memory on a Core instance
+you use privately. Core shares one memory store with every client connected
+to that instance. The memory endpoint uses the same access controls as the
+rest of the Core API.
+
+In voice chat, Core recognizes short statements such as `Namaku Rafi`,
+`Warna favoritku biru`, and `I like jazz`. It stores the fact locally. When
+a later question mentions the topic, such as `Rekomendasi warna untuk kamar?`,
+Core sends up to three relevant facts with the AI request. Replies and chat
+transcripts are excluded from the memory file. Matching uses the words in
+the latest message and recognizes questions about your name.
+
+The file defaults to `data/memory.json` relative to Core's working directory.
+Set `MEMORY_FILE` to use a different path. Docker Compose persists
+`/app/data` in the `core-data` volume. The store holds up to 64 facts and keeps
+them across restarts. Nerve can search, save, or forget facts through
+`POST /api/v1/memory` using the same store.
