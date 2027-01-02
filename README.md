@@ -104,12 +104,14 @@ as fallback.
 
 ### Expressive dialogue
 
-Body requests segmented audio. Core detects mood changes using English
-keywords. This does not change the synthesis language. For precise
+Body requests segmented Kokoro audio with `kokoro_only: true`. When Kokoro
+is unavailable, these requests fail instead of falling back to Edge.
+Core detects mood changes using English keywords. This does not change the
+synthesis language. For precise
 timing, place a cue before the words it controls, even within a sentence.
 
 ```json
-{"segmented":true,"text":"[scared] Who's there? [happy] Oh, it's you!"}
+{"segmented":true,"kokoro_only":true,"text":"[scared] Who's there? [happy] Oh, it's you!"}
 ```
 
 Supported cues are `[scared]`, `[happy]`, `[sad]`, `[angry]`, `[surprised]`,
@@ -214,7 +216,7 @@ make run
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `TTS_PROVIDER` | `auto` | `auto` uses `go-kokoro-tts` when `KOKORO_GRPC_ADDR` or `KOKORO_BIN` is set (falling back to Edge if unreachable), `kokoro` requires it, `edge` forces Edge |
+| `TTS_PROVIDER` | `auto` | Default for requests without `kokoro_only`. `auto` uses Kokoro when configured and falls back to Edge if unreachable. `kokoro` requires Kokoro. `edge` selects Edge. |
 | `KOKORO_CPUS` | `2.0` | Compose CPU quota for this sidecar in logical CPUs. Lower it to reduce peak load at the cost of slower responses. |
 | `KOKORO_GRPC_ADDR` | `""` | Address of `tts-server` (e.g. `127.0.0.1:50051`, or `kokoro:50051` in Compose) |
 | `KOKORO_BIN` | `""` | Path to `kokoro` CLI binary (used if `KOKORO_GRPC_ADDR` is empty) |

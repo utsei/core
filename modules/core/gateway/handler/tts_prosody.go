@@ -8,14 +8,15 @@ import (
 )
 
 type ttsRequest struct {
-	Text      string   `json:"text"`
-	Emotion   string   `json:"emotion,omitempty"`
-	Intensity *float64 `json:"intensity,omitempty"`
-	Voice     string   `json:"voice,omitempty"`
-	Speed     *float64 `json:"speed,omitempty"`
-	Pitch     *float64 `json:"pitch,omitempty"`
-	Volume    *float64 `json:"volume,omitempty"`
-	Segmented bool     `json:"segmented,omitempty"`
+	Text       string   `json:"text"`
+	Emotion    string   `json:"emotion,omitempty"`
+	Intensity  *float64 `json:"intensity,omitempty"`
+	Voice      string   `json:"voice,omitempty"`
+	Speed      *float64 `json:"speed,omitempty"`
+	Pitch      *float64 `json:"pitch,omitempty"`
+	Volume     *float64 `json:"volume,omitempty"`
+	Segmented  bool     `json:"segmented,omitempty"`
+	KokoroOnly bool     `json:"kokoro_only,omitempty"`
 }
 
 type ttsParams struct {

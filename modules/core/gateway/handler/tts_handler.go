@@ -31,7 +31,7 @@ var (
 	errEdgeUnavailable   = errors.New("Edge TTS did not finish sending audio")
 	errPartialSpeech     = errors.New("Edge TTS skipped some sentences")
 	errKokoroUnavailable = errors.New("go-kokoro-tts server is unreachable")
-	errKokoroConfig      = errors.New("KOKORO_GRPC_ADDR or KOKORO_BIN is required when TTS_PROVIDER=kokoro")
+	errKokoroConfig      = errors.New("Kokoro requires KOKORO_GRPC_ADDR or KOKORO_BIN")
 	sentenceBoundary     = regexp.MustCompile(`[.!?]+["'”’)]*(?:[ \t]+|$)|\n+`)
 )
 
@@ -99,39 +99,32 @@ func NewTTSHandlerWithConfig(cfg TTSConfig) http.Handler {
 		return nil, errKokoroConfig
 	}
 
-	switch provider {
-	case "edge":
-		return ttsHandler(edgeSynth)
-	case "kokoro":
-		kokoroSynth, err := buildKokoro()
-		if err != nil {
-			cfgErr := err
-			return ttsHandler(func(_ context.Context, _ ttsRequest) (speechAudio, error) {
-				return speechAudio{}, cfgErr
-			})
-		}
-		return ttsHandler(kokoroSynth)
-	default:
-		kokoroSynth, err := buildKokoro()
-		if err != nil {
-			if !errors.Is(err, errKokoroConfig) {
-				log.Printf("utsei/core: go-kokoro-tts disabled (%v), using Edge TTS", err)
-			}
-			return ttsHandler(edgeSynth)
-		}
-		return ttsHandler(func(ctx context.Context, req ttsRequest) (speechAudio, error) {
-			audio, err := kokoroSynth(ctx, req)
-			if err == nil || ctx.Err() != nil || (!errors.Is(err, errKokoroUnavailable) && !errors.Is(err, exec.ErrNotFound)) {
-				return audio, err
-			}
-			log.Printf("utsei/core: go-kokoro-tts unavailable (%v), falling back to Edge TTS", err)
-			fallback, edgeErr := edgeSynth(ctx, req)
-			if errors.Is(edgeErr, exec.ErrNotFound) {
-				return speechAudio{}, err
-			}
-			return fallback, edgeErr
-		})
+	kokoroSynth, kokoroErr := buildKokoro()
+	if kokoroErr != nil && provider != "edge" && provider != "kokoro" && !errors.Is(kokoroErr, errKokoroConfig) {
+		log.Printf("utsei/core: go-kokoro-tts disabled (%v), using Edge TTS", kokoroErr)
 	}
+
+	return ttsHandler(func(ctx context.Context, req ttsRequest) (speechAudio, error) {
+		if req.KokoroOnly || provider == "kokoro" {
+			if kokoroErr != nil {
+				return speechAudio{}, kokoroErr
+			}
+			return kokoroSynth(ctx, req)
+		}
+		if provider == "edge" || kokoroErr != nil {
+			return edgeSynth(ctx, req)
+		}
+		audio, err := kokoroSynth(ctx, req)
+		if err == nil || ctx.Err() != nil || (!errors.Is(err, errKokoroUnavailable) && !errors.Is(err, exec.ErrNotFound)) {
+			return audio, err
+		}
+		log.Printf("utsei/core: go-kokoro-tts unavailable (%v), falling back to Edge TTS", err)
+		fallback, edgeErr := edgeSynth(ctx, req)
+		if errors.Is(edgeErr, exec.ErrNotFound) {
+			return speechAudio{}, err
+		}
+		return fallback, edgeErr
+	})
 }
 
 func newEdgeSynthesizer(binary, voice string) providerSynthesizer {
@@ -319,7 +312,7 @@ func ttsHandler(synthesize providerSynthesizer) http.Handler {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Kokoro TTS server is unreachable"})
 			return
 		case errors.Is(err, exec.ErrNotFound):
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "edge-tts is not installed on Core"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "speech synthesis executable is not installed on Core"})
 			return
 		case err != nil || len(audio.Data) == 0:
 			log.Printf("utsei/core: TTS failed: %v", err)
@@ -431,7 +424,7 @@ func serveSegmentedTTS(ctx context.Context, w http.ResponseWriter, payload ttsRe
 		case errors.Is(lastErr, errKokoroUnavailable):
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Kokoro TTS server is unreachable"})
 		case errors.Is(lastErr, exec.ErrNotFound):
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "edge-tts is not installed on Core"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "speech synthesis executable is not installed on Core"})
 		default:
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "speech synthesis failed"})
 		}

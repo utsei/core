@@ -8,11 +8,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestTTSHandler(t *testing.T) {
@@ -86,13 +91,13 @@ func TestKokoroGRPCSynthesizer(t *testing.T) {
 	defer srv.Stop()
 
 	handler := NewTTSHandlerWithConfig(TTSConfig{
-		Provider:       "kokoro",
+		Provider:       "edge",
 		KokoroGRPCAddr: lis.Addr().String(),
 		KokoroVoice:    "bf_emma",
 		KokoroSpeed:    1.1,
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/tts", strings.NewReader(`{"text":"Hello from go-kokoro-tts."}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/tts", strings.NewReader(`{"text":"Hello from go-kokoro-tts.","kokoro_only":true}`))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -191,6 +196,50 @@ func TestKokoroMissingConfigReturnsUnavailable(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+func TestKokoroOnlySkipsEdgeFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Edge stub requires a POSIX shell")
+	}
+	edge := filepath.Join(t.TempDir(), "edge-tts")
+	if err := os.WriteFile(edge, []byte("#!/bin/sh\nprintf 'edge audio'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer(grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error {
+		return status.Error(codes.Unavailable, "test Kokoro outage")
+	}))
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+	for _, addr := range []string{"", listener.Addr().String()} {
+		handler := NewTTSHandlerWithConfig(TTSConfig{
+			Provider:       "auto",
+			KokoroGRPCAddr: addr,
+			EdgeTTSBinary:  edge,
+		})
+		for _, tc := range []struct {
+			body   string
+			status int
+		}{
+			{`{"text":"Hello."}`, http.StatusOK},
+			{`{"text":"Hello.","kokoro_only":true}`, http.StatusServiceUnavailable},
+			{`{"text":"Hello. Goodbye.","kokoro_only":true,"segmented":true}`, http.StatusServiceUnavailable},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/tts", strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("Kokoro address %q, request %s: status %d, want %d (%s)", addr, tc.body, rec.Code, tc.status, rec.Body.String())
+			}
+			if tc.status == http.StatusOK && rec.Header().Get("X-Utsei-TTS-Provider") != "edge" {
+				t.Fatalf("default request did not use the Edge fallback: %s", rec.Body.String())
+			}
+		}
 	}
 }
 
